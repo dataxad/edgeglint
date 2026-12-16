@@ -5,6 +5,8 @@ src/tracker.built.js
 .DS_Store
 src/version.js
 .wrangler/
+docs/.napkin/*-cache.json
+docs/.obsidian/workspace*.json
 
 # Local runtime secrets. Keep the example file public.
 .dev.vars

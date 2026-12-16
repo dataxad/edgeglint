@@ -1,5 +1,3 @@
-// Fixture answers for DASH_DEMO=1. They have the same shape as the SQL answers, so the page shows correctly with no binding.
-// One path and one element contain markup: the page must show them as text.
 const day = (i) => new Date(Date.now() - (6 - i) * 864e5).toISOString().slice(0, 10) + " 00:00:00";
 const kn = (...pairs) => pairs.map(([k, n]) => ({ k, n }));
 export default {

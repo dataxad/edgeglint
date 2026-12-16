@@ -118,7 +118,6 @@ test("routeMatch: exact paths and prefix patterns, as an array or a comma-separa
 
 test("routes: a path or a script path that is not in the list becomes other; env.ROUTES and the option give the same result", async () => {
   const body = { ...base(), p: "/myprivatemessage/alice", err: [["TypeError", "/app.js", 1, 1, 1], ["Error", "/assets/x.js", 1, 1, 1], ["Error", "inline", 1, 1, 1]] };
-  // Without a route list, normPath keeps lowercase words. Thus a site must set ROUTES to remove these words.
   let e = env();
   await collect(post(body), e, { country: "US" });
   assert.equal(e.rows[0].blobs[1], "/myprivatemessage/alice");
@@ -139,7 +138,6 @@ test("probe: only /edgeglint-probe/<token> stays outside the route list as its p
   const page = async (p, err = []) => { const e = { ...env(), ROUTES: "/" }; await collect(post({ ...base(), p, err }), e, { country: "US" }); return e.rows; };
   assert.equal((await page("/edgeglint-probe/alice/private-message"))[0].blobs[1], "/other");
   assert.equal((await page("/edgeglint-probe/abc123"))[0].blobs[1], await probeKey("abc123"));
-  // A name as the token: the stored path has 12 hex characters of SHA-256 and not the name.
   const rows = await page("/edgeglint-probe/alicesmith");
   assert.match(rows[0].blobs[1], /^\/edgeglint-probe\/[0-9a-f]{12}$/);
   assert.equal(rows[0].blobs[1], await probeKey("alicesmith"));
@@ -313,7 +311,6 @@ test("caps: 100 clk, 20 err and 50 out make 171 writes", async () => {
   assert.equal(rows.length, 171);
 });
 
-// A Request in Node has no `cf`. This function adds it.
 const withCf = (req, country = "US") => Object.defineProperty(req, "cf", { value: country && { country } });
 test("router: tracker, beacon, opt-out and 404", async () => {
   const e = env(), req = (path, init, country) => withCf(new Request("https://example.com" + path, init), country);

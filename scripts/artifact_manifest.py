@@ -13,6 +13,7 @@ the placeholder pin(collection, doc_id) = "$version:<collection>/<doc_id>"; the 
 in its version, and drops the key for a document that does not exist yet. A literal version number is never allowed.
 Several documents go in one `batch` call (batch_call): one approval, atomic.
 """
+
 import hashlib
 import json
 import os
@@ -24,8 +25,6 @@ KEY = "edgeglint"
 LEDGER = Path(os.environ.get("EDGEGLINT_KEEPER_STATE", Path.home() / ".local/state/edgeglint/keeper"))
 STAMPS = Path(os.environ.get("ARTIFACT_KEEPER_STATE", Path.home() / ".claude/state/artifact-keeper"))
 SUMMARY_MAX = 600
-# Only a keeper build (the runner's throwaway worktree ak-<key>-<id>-*) records to the ledger; a run in a lane or the
-# main checkout would claim a build the keeper never carried out. Set EDGEGLINT_KEEPER_STATE to record elsewhere.
 RECORD = ROOT.name.startswith(f"ak-{KEY}-") or "EDGEGLINT_KEEPER_STATE" in os.environ
 
 
@@ -38,7 +37,6 @@ def utc(ts):
 
 
 class Ledger:
-    """What the keeper last published for one artifact, as far as its `done` stamp proves."""
 
     def __init__(self, aid, full_after_h, now=None):
         self.path = LEDGER / f"{aid}.json"
@@ -47,7 +45,6 @@ class Ledger:
         stamp = STAMPS / f"{KEY}.{aid}"
         done = stamp.stat().st_mtime if stamp.exists() else 0
         if prev.get("built_at") and done >= prev["built_at"]:
-            # The build before this one was carried out: it is now the published state.
             self.published, self.published_facts = prev["built"], prev.get("built_facts")
             self.published_at = prev["built_at"]
             self.full_at = prev["built_at"] if prev.get("built_full") else prev.get("full_at", 0)
@@ -71,19 +68,15 @@ class Ledger:
 
 
 def summary_text(parts):
-    """Join computed parts into the manifest summary; never longer than SUMMARY_MAX characters."""
     text = "; ".join(p for p in parts if p)
     return text if len(text) <= SUMMARY_MAX else text[:SUMMARY_MAX - 1] + "…"
 
 
 def pin(collection, doc_id):
-    """The runner's placeholder for the version of one store document."""
     return f"$version:{collection}/{doc_id}"
 
 
 def batch_call(url, writes):
-    """One ArtifactData batch (one approval, all or nothing). Each write is {collection, doc_id, data | file_path}; it is a
-    `set`, and pinned to the version of the document it replaces."""
     assert 1 <= len(writes) <= 50, "a batch holds 1 to 50 writes"
     return {"tool": "ArtifactData", "input": {"action": "batch", "url": url, "writes": [
         {"op": "set", **w, "if_version": pin(w["collection"], w["doc_id"])} for w in writes]}}
@@ -93,7 +86,6 @@ STORE_WRITES = ("set", "update", "delete", "str_replace")
 
 
 def check_calls(calls, url):
-    """The runner's rules plus this repo's: one url, allowed tools, no force, and every store write pinned by placeholder."""
     assert calls, "a manifest needs at least one call"
     for c in calls:
         assert c["tool"] in ("Artifact", "ArtifactData"), c["tool"]
@@ -103,7 +95,6 @@ def check_calls(calls, url):
         if c["tool"] != "ArtifactData":
             assert "if_version" not in json.dumps(c), "only store writes carry a pin"
             continue
-        # A write is a top-level set/update/delete/str_replace, or an entry of a batch (its `op`).
         writes = [{**w, "action": w["op"]} for w in inp.get("writes", [])] if inp.get("action") == "batch" else [inp]
         for w in writes:
             if w["action"] in STORE_WRITES:

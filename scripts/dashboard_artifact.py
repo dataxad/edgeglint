@@ -9,6 +9,7 @@ scripts/dashboard_page.html; its one dataset is the `work` rows that put() colle
 page's calcs pick apart. ~/.claude/bin/artifact-keeper runs this in a throwaway worktree at origin/main and carries out
 the calls in .artifacts/dashboard/manifest.json (an upload of work.json, then one pinned batch write).
 """
+
 import datetime as dt
 import json
 import subprocess
@@ -52,7 +53,6 @@ def day(s):
 
 def collect():
     now = dt.datetime.now(dt.timezone.utc)
-    # ponytail: one page of 100 per list; paginate when the repo grows past that (today: 6 open issues).
     issues = api(f"repos/{REPO}/issues?state=open&per_page=100")
     prs = api(f"repos/{REPO}/pulls?state=open&per_page=100")
     closed = api(f"repos/{REPO}/pulls?state=closed&sort=updated&direction=desc&per_page=50")
@@ -131,7 +131,6 @@ def main():
     if ledger.changed("page", built["page"]):
         sent.append("page")
         writes.append({"collection": "files", "doc_id": "index.html", "file_path": str(OUT / "page.json")})
-    # One batch, each write pinned to the document it replaces; the runner fills the versions in after the upload.
     calls = [am.batch_call(URL, writes)] if writes else [
         {"tool": "ArtifactData", "input": {"action": "get", "url": URL, "collection": "dash", "doc_id": "meta"}}]
 

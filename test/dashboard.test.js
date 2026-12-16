@@ -368,17 +368,14 @@ test("SQL error detail needs cookie or bearer auth and has a 500-character limit
 test("health with a fake binding, the /edgeglint-probe/ restriction and no binding", async () => {
   const calls = [];
   const ANALYTICS_SQL = { query: async (q) => (calls.push(q), { data: [{ n: "17", ...(q.params.path && { pv: 2 }) }] }) };
-  // The collector accepts only a normalized path. Thus the probe path must be normalized.
   assert.equal(normPath("/edgeglint-probe/abc123"), "/edgeglint-probe/abc123");
   let res = await get("/api/t/health?p=/edgeglint-probe/abc123", {}, { ANALYTICS_SQL });
   assert.equal(res.status, 200);
   assert.equal(res.headers.get("cache-control"), "max-age=60");
   assert.deepEqual(await res.json(), { points_last_hour: 17, probe: { path: await probeKey("abc123"), pv_rows: 2 } });
-  // One SQL statement gives the two counts.
   assert.deepEqual(calls.map((q) => q.params), [{ start: calls[0].params.start, site: "example.com", path: await probeKey("abc123") }]);
   assert.match(calls[0].query, /^SELECT count\(\) AS n, countIf\(blob1 = 'pv' AND blob2 = \$path\) AS pv FROM /);
   assert.ok(Date.now() - Date.parse(calls[0].params.start) - 36e5 < 6e4);
-  // A name as the token: the query uses the probeKey path, not the name.
   calls.length = 0;
   await get("/api/t/health?p=/edgeglint-probe/alicesmith", {}, { ANALYTICS_SQL });
   assert.equal(calls[0].params.path, await probeKey("alicesmith"));
@@ -401,16 +398,12 @@ test("health: PROBE_LIMITER refuses, accepts, or is absent", async () => {
   const lim = (success) => ({ limit: async (o) => (limit.push(o), { success }) });
   const health = async (p, env) => (await get("/api/t/health?p=" + p, {}, { ANALYTICS_SQL, ...env })).json();
   try {
-    // Refuses: `probe` is null, no query with p runs, and `points_last_hour` comes from the query with no p.
     assert.deepEqual(await health("/edgeglint-probe/aaa111", { PROBE_LIMITER: lim(false) }), { points_last_hour: 9, probe: null });
     assert.deepEqual([limit, calls.map((q) => q.params.path)], [[{ key: "probe" }], [undefined]]);
-    // The next refusal uses the cached answer with no p. It makes no query.
     assert.deepEqual(await health("/edgeglint-probe/aaa111", { PROBE_LIMITER: lim(false) }), { points_last_hour: 9, probe: null });
     assert.equal(calls.length, 1);
-    // Accepts: one query gives the two counts.
     assert.deepEqual(await health("/edgeglint-probe/bbb222", { PROBE_LIMITER: lim(true) }), { points_last_hour: 9, probe: { path: await probeKey("bbb222"), pv_rows: 1 } });
     assert.equal(calls.at(-1).params.path, await probeKey("bbb222"));
-    // No binding: the query runs, and the cache lets one query for each token in 60 s.
     calls.length = 0;
     for (let i = 0; i < 3; i++) assert.deepEqual(await health("/edgeglint-probe/ccc333", {}), { points_last_hour: 9, probe: { path: await probeKey("ccc333"), pv_rows: 1 } });
     assert.equal(calls.length, 1);
@@ -437,7 +430,6 @@ test("cache: the stored copy is not private, the browser copy is private, and a 
   const store = new Map(), puts = [];
   globalThis.caches = { default: {
     match: async (k) => store.get(k)?.clone(),
-    // caches.default does not keep a `private` answer.
     put: async (k, r) => { if (/private/.test(r.headers.get("cache-control"))) throw new Error("private"); puts.push(r.headers.get("cache-control")); store.set(k, r); },
   } };
   try {
@@ -486,7 +478,6 @@ test("0 rows: a row of nulls gives 0 for totals and null for averages", async ()
   assert.deepEqual(cwv, { lcp: { avg: null, n: 0 }, cls: { avg: null, n: 0 } });
 });
 
-// A fake DOM for the client script. It records each text and attribute, and it throws on innerHTML.
 const fakeDom = (data, fetchOverride) => {
   const all = [];
   const node = (tag) => {

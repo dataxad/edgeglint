@@ -25,6 +25,7 @@ no read. What is already on the canvas is what the last confirmed build publishe
 state is unknown and every path is read, because a path that is not there only reports itself as unread. No call depends
 on the result of an earlier one.
 """
+
 import json
 import re
 import subprocess
@@ -34,30 +35,26 @@ from pathlib import Path
 import artifact_manifest as am
 
 REGISTRY = json.loads((am.ROOT / "docs/artifacts.json").read_text())["artifacts"]
-URL = next(a["url"] for a in REGISTRY if a["id"] == "canvas")  # one source for the url: the keeper checks calls against it
+URL = next(a["url"] for a in REGISTRY if a["id"] == "canvas")
 OUT = am.ROOT / ".artifacts" / "canvas"
 FULL_AFTER_H = 24 * 7
-# Sheet stem -> (artboard file, page title, image alt text). The artboard files and their frames are on the canvas.
-# A new sheet is added here only; canvas_index() gives it a board and an order slot.
 SHEETS = {
     "privacy-solution": ("Main.dc.html", "Privacy solution",
                          "Privacy solution one-page design: what the tracker reads and never reads, the script gate, the seven "
                          "collect gates where a beacon dies, the row that is written, the levels and the bot-defence layer. "
                          "Source docs/one-page/privacy-solution.svg."),
 }
-# Frame label on the canvas, when it is longer than the page title. A sheet without an entry shows its page title.
 BOARD_TITLES = {
     "privacy-solution": "Privacy solution: a beacon dies at the first gate it fails",
 }
 INDEX = "canvas.json"
-GAP_X, GAP_Y, COLUMNS = 80, 120, 2  # px between frames in a row, px between rows, frames per row
+GAP_X, GAP_Y, COLUMNS = 80, 120, 2
 # The canvas was created on 2026-11-03 (version 1793729703-f403); the index carries that time as it is.
 CREATED_ON_FILES = {"v": 1, "at": "2026-11-03T18:15:03Z"}
 TITLE_NOTE = {"x": 0, "y": -300, "text": "edgeglint: one-page designs", "kind": "title1"}
 
 
 def artboard(title, alt, w, h, src):
-    """The artboard source, as the canvas holds it today; `src` is the PNG url."""
     alt = alt.replace("&", "&amp;").replace('"', "&quot;").replace("<", "&lt;")
     return f"""<!doctype html>
 <html lang="en">
@@ -95,11 +92,6 @@ def size(svg):
 
 
 def canvas_index(sheets, svg_dir):
-    """The canvas's project/canvas.json for `sheets` (the SHEETS shape), sized from svg_dir/<stem>.svg.
-
-    Frames fill rows of COLUMNS, GAP_X apart; a row is as tall as its tallest frame and GAP_Y above the next one. A sheet whose svg
-    is gone or has no viewBox gets no board; main() reports it.
-    """
     frames = []
     for stem, (name, title, _) in sheets.items():
         try:
@@ -138,7 +130,7 @@ def main():
     sheets = sorted((am.ROOT / "docs/one-page").glob("*.svg"))
     png_dir = OUT / "png"
     for old in png_dir.glob("*.png"):
-        old.unlink()  # a PNG left by an earlier local run must not stand in for a sheet that fails the check now
+        old.unlink()
     check = subprocess.run([sys.executable, str(am.ROOT / "scripts/one_page_check.py"), "--render", str(png_dir),
                             *map(str, sheets)], capture_output=True, text=True, cwd=am.ROOT)
     failed = sorted({line.split(":", 1)[0] for line in check.stdout.splitlines() if ": rendered " not in line})
@@ -168,7 +160,7 @@ def main():
     (OUT / "project").mkdir(parents=True, exist_ok=True)
     (OUT / "project" / INDEX).write_text(index)
     built[INDEX] = am.digest(index)
-    index_changed = ledger.published.get(INDEX) != built[INDEX]  # not ledger.changed: no weekly rewrite of the owner's layout
+    index_changed = ledger.published.get(INDEX) != built[INDEX]
     publish = [f"project/{name}" for name, _ in changed] + ([f"project/{INDEX}"] if index_changed else [])
     existing = {f"project/{name}" for name in ledger.published} if ledger.published else None
     calls = publish_calls(publish, existing)

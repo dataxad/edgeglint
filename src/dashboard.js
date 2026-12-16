@@ -1,11 +1,7 @@
-// edgeglint dashboard: the health route, the dashboard page and its JSON data route.
-// All queries go through the Analytics SQL binding (`env.ANALYTICS_SQL`). No API token is necessary.
 import VERSION from "./version.js";
 import DEMO from "./demo.js";
-// The collector writes siteOf(request) into index1. The dashboard uses the same function.
 import { siteOf, isProbe, probeKey, readBody, PROBE } from "./rules.js";
 
-// This is the one function that adds the time bound and the site condition. All queries come from it.
 export const sql = (env, { kind, site, start, select, where = "", tail = "", params = {} }) => ({
   query: `SELECT ${select} FROM events.analyticsEngine."${env.DATASET || "edgeglint"}" WHERE timestamp >= $start${kind ? " AND blob1 = $kind" : ""}${site ? " AND index1 = $site" : ""}${where} ${tail}`.trim(),
   params: { start, ...(kind && { kind }), ...(site && { site }), ...params },
@@ -15,8 +11,6 @@ export const sql = (env, { kind, site, start, select, where = "", tail = "", par
 // "Workers Analytics Engine datasets are adaptively sampled. The SQL API applies sample weights to supported aggregates."
 // https://developers.cloudflare.com/analytics/sql-api/sql-reference/functions/ names COUNT, SUM and AVG as weighted aggregates.
 const N = "count()", sum = (d) => `sum(${d})`;
-// A page load writes one pv row for each flush. double1 is 1 only on the first flush, thus PV counts each pageview one time.
-// The visit flag (double7) and the quick-exit flag (double3) are 0 on each subsequent flush. double4 is the dwell time since the previous flush.
 const PV = sum("double1"), WEIGHT = "(double1 + double8)", MAXIMA = ` AND ${WEIGHT} != 0`;
 const top = (col, n = 20, w = N) => ({ select: `${col} AS k, ${w} AS n`, tail: `GROUP BY ${col} ORDER BY ${w} DESC LIMIT ${n}` });
 // Maxima use the first snapshot and signed corrections. LCP and CLS -1 means unknown.
@@ -25,22 +19,18 @@ const vital = (d) => ({ one: true, where: `${MAXIMA} AND ${d} >= 0`, select: `${
 // Each dashboard data type is a set of named queries. `one` gives the first row, not the list.
 // 2026-10-23: ORDER BY must use an aggregate alias or a function expression in full. Do not use aliased grouped columns.
 export const QUERIES = {
-  // The SQL API cannot do a row-level SELECT DISTINCT. Thus the site list uses GROUP BY.
   sites: { sites: { site: false, select: `index1 AS site, ${N} AS n`, tail: "GROUP BY index1 ORDER BY n DESC LIMIT 50" } },
   pv: {
-    // Signed corrections replace each earlier maximum in the aggregate.
     totals: { one: true, select: `${PV} AS pageviews, ${sum("double7")} AS visits, ${sum("double3")} AS quick_exits, ${sum(`${WEIGHT} * double2`)} / ${PV} AS avg_scroll, ${sum("double4")} AS dwell, ${sum("double4")} / ${PV} AS avg_dwell` },
     daily: { select: `toStartOfInterval(timestamp, INTERVAL '1' DAY) AS k, ${PV} AS n`, tail: "GROUP BY toStartOfInterval(timestamp, INTERVAL '1' DAY) ORDER BY toStartOfInterval(timestamp, INTERVAL '1' DAY)" },
     paths: top("blob2", 20, PV), referrers: top("blob4", 20, PV), countries: top("blob5", 20, PV), browsers: top("blob6", 20, PV), os: top("blob7", 20, PV), devices: top("blob3", 20, PV),
     scroll: { where: MAXIMA, select: `double2 AS k, ${sum(WEIGHT)} AS n`, tail: "GROUP BY double2" },
   },
   cwv: { lcp: vital("double5"), cls: vital("double6") },
-  // ponytail: the top 30 (path, element) pairs of the site, not the top 30 for each path. Upgrade: add a path condition to this query.
   clk: { rows: { select: `blob2 AS path, blob3 AS el, ${sum("double1")} AS clicks, ${sum("double2")} AS rage, ${sum("double3")} AS dead`, tail: "GROUP BY blob2, blob3 ORDER BY sum(double1) DESC LIMIT 30" } },
   err: { rows: { select: `blob3 AS class, blob4 AS script, double1 AS line, ${sum("double3")} AS n`, tail: "GROUP BY blob3, blob4, double1 ORDER BY sum(double3) DESC LIMIT 30" } },
   out: { rows: { select: `blob3 AS kind, blob4 AS target, ${sum("double1")} AS n`, tail: "GROUP BY blob3, blob4 ORDER BY sum(double1) DESC LIMIT 30" } },
 };
-// The cwv and sites queries read the pv rows.
 export const build = (env, kind, site, start) =>
   Object.entries(QUERIES[kind]).map(([name, q]) => [name, q.one, sql(env, { ...q, kind: kind == "clk" || kind == "err" || kind == "out" ? kind : "pv", site: q.site === false ? null : site, start })]);
 
@@ -48,7 +38,6 @@ const json = (body, status = 200, cache = "no-store") =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", "Cache-Control": cache, "X-Content-Type-Options": "nosniff" } });
 const notFound = () => new Response("Not found", { status: 404 });
 const ago = (ms) => new Date(Date.now() - ms).toISOString();
-// Before the first write, there is no dataset. Then the query gives no rows and the route records nothing. Other errors go up.
 const rows = async (env, q) => {
   try {
     return (await env.ANALYTICS_SQL.query(q)).data;
@@ -57,22 +46,14 @@ const rows = async (env, q) => {
     throw e;
   }
 };
-// An aggregate query with no GROUP BY gives one row of nulls when the query finds no rows. A missing dataset gives no row.
-// Then a total or a count becomes 0, and an average becomes null. The page shows null as "-".
 const AVG = /^(avg|avg_\w+)$/;
 const fill = (q, row = {}) => Object.fromEntries([...q.query.matchAll(/ AS (\w+)/g)].map(([, k]) => [k, row[k] == null || isNaN(row[k]) ? (AVG.test(k) ? null : 0) : row[k]]));
 
-// Workers Free lets a Worker do 10,000 read queries each day. Each answer stays in caches.default for 60 s; the key is the URL.
-// caches.default does not keep an answer that has `private`. Thus the cache keeps the answer with `max-age=60`.
-// The browser gets the Cache-Control value in the `browser` argument.
-// Node has no `caches`, so most tests run without the cache.
-// The key is a canonical URL from the validated values only. Thus an unknown query parameter cannot go around the cache.
 const cached = async (key, ctx, make, browser = "max-age=60") => {
   const cache = globalThis.caches?.default;
   let res = await cache?.match(key);
   if (!res) {
     res = await make();
-    // make() gives null or a status that is not 200. Then the cache does not keep it.
     if (res?.status != 200) return res;
     if (cache) {
       const put = cache.put(key, new Response(res.clone().body, { headers: { ...Object.fromEntries(res.headers), "cache-control": "max-age=60" } }));
@@ -85,17 +66,9 @@ const cached = async (key, ctx, make, browser = "max-age=60") => {
 };
 const fail = (e, detail = false) => json({ error: "query failed", retryable: !!e?.retryable, ...(detail && { detail: String(e?.message ?? e ?? "").slice(0, 500) }) }, 503);
 
-// The canonical cache key has the scheme and host of the request URL, the route and the validated values.
 const keyOf = (request, route, params) => `${new URL(request.url).origin}${route}?${new URLSearchParams(params)}`;
-// The rate limiter key is the client IP, as in the collector. The Worker does not write or keep it.
 const limited = async (request, env) => env.LIMITER && !(await env.LIMITER.limit({ key: request.headers.get("cf-connecting-ip") || "" })).success;
 
-// GET /api/t/health?p=/edgeglint-probe/<token>. Public. It shows no personal data: two counts for the site of the request.
-// The route uses p only when p obeys `isProbe`. It queries the probeKey path of the token, as the collector writes it.
-// One SQL statement gives the two counts. countIf is a weighted aggregate, as count() is.
-// The route counts the rows of the health check path only when PROBE_LIMITER lets it, with the key `"probe"`.
-// Pages has no rate limiter binding. Without PROBE_LIMITER, the cache lets one query for each token in 60 s.
-// When PROBE_LIMITER refuses, the route gives the cached answer with no p, and `probe` is null.
 const health = async (request, env, ctx) => {
   const raw = new URL(request.url).searchParams.get("p"), site = siteOf(request);
   if (await limited(request, env)) return json({ error: "too many requests" }, 429);
@@ -113,16 +86,13 @@ const health = async (request, env, ctx) => {
   return (isProbe(raw) && (await one(await probeKey(raw.slice(PROBE.length))))) || one("");
 };
 
-// Compare the SHA-256 hashes. Thus the key length and the first different byte do not change the time.
 const digest = async (s) => new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)));
 export const same = async (a, b) => {
   const [x, y] = await Promise.all([digest(String(a)), digest(String(b))]);
   return x.reduce((d, v, i) => d | (v ^ y[i]), 0) == 0;
 };
-// An incorrect cookie (for example `dk=%`) gives "". Thus the route gives 404, not a URIError.
 const decode = (s) => { try { return decodeURIComponent(s); } catch { return ""; } };
 const given = (h) => h.get("authorization")?.match(/^Bearer (.+)$/)?.[1] ?? decode(h.get("cookie")?.match(/(?:^|;\s*)dk=([^;]*)/)?.[1] ?? "");
-// An incorrect or missing key gives 404, the same as an unset DASH_KEY. Thus nobody can find the route.
 const authed = async (request, env) => !!env.DASH_KEY && (await same(given(request.headers), env.DASH_KEY));
 
 const diagnostic = async (request, env) => {
@@ -182,16 +152,12 @@ const data = async (request, env, ctx) => {
   }, "private, max-age=60");
 };
 
-// The login page has no data. An incorrect key gives the same page with status 200 and no hint.
-// Referrer-Policy is same-origin. With no-referrer, the browser sends Origin null on the login POST, and the Astro CSRF check gives 403.
 const login = () =>
   new Response(LOGIN, {
     headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Content-Security-Policy": "default-src 'none'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'", "Referrer-Policy": "same-origin" },
   });
-// POST /api/t/dash/login has the field `key` in an application/x-www-form-urlencoded body. The key is not in a URL. Thus the Worker request records do not show it.
 const signin = async (request, env) => {
   if (!env.DASH_KEY) return notFound();
-  // The route reads a maximum of 4096 bytes of the body. A larger body gives the login page, and the route does not parse it.
   const body = await readBody(request, 4096);
   if (body == null || !(await same(new URLSearchParams(body).get("key") ?? "", env.DASH_KEY))) return login();
   const cookie = `dk=${encodeURIComponent(env.DASH_KEY)}; Max-Age=2592000; Path=/api/t/dash; HttpOnly; Secure; SameSite=Strict`;
@@ -201,15 +167,12 @@ const signin = async (request, env) => {
 const dash = async (request, env) => {
   if (!env.DASH_KEY) return notFound();
   if (!(await authed(request, env))) return login();
-  // ponytail: a nonce CSP lets the inline style and script operate. A stricter CSP header from the site can stop the page.
-  // Upgrade: send the script and the style from their own routes with `'self'`.
   const nonce = crypto.randomUUID();
   return new Response(page(nonce, env.DASH_DEMO == "1"), {
     headers: {
       "Content-Type": "text/html; charset=utf-8",
       "Cache-Control": "no-store",
       "Content-Security-Policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
-      // same-origin, not no-referrer: the comment above login() gives the cause (Astro CSRF 403).
       "Referrer-Policy": "same-origin",
     },
   });
@@ -217,8 +180,6 @@ const dash = async (request, env) => {
 
 export const dashRoutes = { "GET /api/t/health": health, "GET /api/t/dash": dash, "POST /api/t/dash/login": signin, "GET /api/t/dash/data": data };
 
-// The client script puts each data value into the DOM with textContent or setAttribute. It does not use innerHTML.
-// A string keeps bundle helpers out of the client script.
 export const CLIENT = `(() => {
   const $ = (tag, parent, text, cls) => {
     const e = document.createElement(tag);
@@ -361,7 +322,6 @@ const LOGIN = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>edgeglint</title></head>
 <body><h1>edgeglint</h1><form method="post" action="/api/t/dash/login"><label>Key <input type="password" name="key" autocomplete="current-password" required></label> <button>Open</button></form></body></html>`;
 
-// The version and the SHA come from src/version.js, which scripts/build.js writes. They are not data from the dataset.
 const page = (nonce, demo) => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
 <title>Overview · edgeglint</title>

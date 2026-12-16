@@ -1,6 +1,7 @@
 # edgeglint installation
 
-Read [docs/kb/index.md](docs/kb/index.md) first: the one-page design in `docs/one-page/` and the KB notes (#38).
+First read: `napkin --vault docs overview`, then [docs/kb/index.md](docs/kb/index.md) for the one-page design and KB notes (#38).
+Start of work: from the tree you will work in, run `prior-art <2-4 topic words>`. Act on section 0 before building (fast-forward, rebase, or fetch again on 'freshness unknown'). Read section 3's open issues and PRs on the topic: continue or comment on an existing issue instead of filing a duplicate; items marked teammate are hands off.
 Read [README.md](README.md) for installation terms.
 Read [docs/data-flow.md](docs/data-flow.md) before deployment.
 The source is public. There is no license grant or npm package.
@@ -58,6 +59,7 @@ Do not commit secrets or build output.
 ## Maintain
 
 Change dev `main` first.
+Write no comments or prose docstrings in code. Keep only lint, type and build directives, licence headers, reference ids (issue, guard or card ids), provenance notes on copied code, and CLI help text.
 Mirror the reviewed changes to public `main`.
 With `origin` for dev and `public` for the mirror, fetch the two remotes.
 

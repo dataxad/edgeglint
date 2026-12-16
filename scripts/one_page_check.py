@@ -18,13 +18,10 @@ import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-EM = 0.5  # ponytail: a constant, not a font engine; Avenir Next measures 0.46 to 0.51 em per character
-TOL = 3  # px a box label may overrun by estimate: 0.5 em overshoots Avenir Next by up to 8% (three slot labels of the
-          # privacy sheet, verified in the render, estimated 1 px over their 118 px boxes); a real overflow is wider.
-
+EM = 0.5
+TOL = 3
 
 def styles(svg_text):
-    """{class: (font_size or None, anchor or None)} from the sheet's <style>, plus the base text size."""
     base = 15.0
     m = re.search(r"\btext\{[^}]*font-size:(\d+(?:\.\d+)?)px", svg_text)
     if m:
@@ -38,7 +35,6 @@ def styles(svg_text):
 
 
 def span(el, base, table):
-    """(x0, x1) of a <text> element from its estimated width and anchor."""
     size, anchor = base, "start"
     for cls in (el.get("class") or "").split():
         s, a = table.get(cls, (None, None))
@@ -82,8 +78,6 @@ def check(path):
         x0, x1, text = span(el, base, table)
         if x0 < 0 or x1 > width:
             problems.append(f"text runs off the sheet (est. {x0:.0f}..{x1:.0f}): {text[:60]!r}")
-    # A <rect .../> with <text> elements on the same source line is a labelled box when the text's x sits inside
-    # the rect (a header or a node); a legend swatch with its label beside it is not, and is skipped.
     for line in svg_text.splitlines():
         rect = re.match(r'\s*<rect x="([\d.]+)" y="[\d.]+" width="([\d.]+)"', line)
         if not rect or "<text" not in line:
@@ -98,14 +92,11 @@ def check(path):
 
 
 def render(path, out_dir):
-    """2x PNG of the sheet via qlmanage: pad the viewBox to a square, render, crop the band back."""
     src = path.read_text()
     tag = re.search(r"<svg\b[^>]*>", src)
     m = re.search(r'viewBox="0 0 (\d+) (\d+)"', tag.group(0))
     w, h = int(m.group(1)), int(m.group(2))
     pad = (w - h) / 2
-    # Rewrite only the root tag, whatever order its attributes come in; a padded copy whose
-    # viewBox did not change would render unpadded and crop the wrong band without a word.
     root = tag.group(0)
     root = re.sub(r'viewBox="[^"]*"', f'viewBox="0 -{pad:g} {w} {w}"', root)
     root = re.sub(r'\bwidth="[^"]*"', f'width="{w}"', root)

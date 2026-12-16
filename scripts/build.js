@@ -1,5 +1,3 @@
-// Minify the tracker script. Write `dist/tracker.js`, `src/tracker.built.js` and `src/version.js` (package version and git short SHA).
-// Then make sure that the gzip file is not larger than 3072 bytes. With `--size`, do only this check.
 import { build } from "esbuild";
 import { gzipSync } from "node:zlib";
 import { readFileSync, writeFileSync } from "node:fs";

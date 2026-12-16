@@ -1,5 +1,3 @@
-// These tests run `dist/tracker.js` with stub browser globals. The stubs let a test flip the visibility, move the clock,
-// run the timers, start a DOM change and give performance entries. A static check also examines the code text.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, existsSync } from "node:fs";
@@ -10,7 +8,6 @@ import { TAGS, ERRS, DL } from "../src/rules.js";
 const read = (p) => readFileSync(new URL("../" + p, import.meta.url), "utf8");
 const strip = (s) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
 const DIST = read("dist/tracker.js");
-// The check removes the allowlist strings first. They are tag and class names, not property reads.
 const lists = (s) => [TAGS, ERRS, DL].reduce((s, l) => s.replace(l.join(" "), ""), s);
 const code = { "src/tracker.js": strip(read("src/tracker.js")), "src/rules.js": lists(strip(read("src/rules.js"))), "dist/tracker.js": lists(DIST) };
 const FORBIDDEN = /\b(innerText|textContent|innerHTML|outerHTML|nodeValue|id|className|dataset|getAttribute|href|search|hash|localStorage|sessionStorage)\b/g;
@@ -19,9 +16,7 @@ for (const [file, src] of Object.entries(code)) {
   test(`${file} reads no forbidden property`, () => {
     assert.deepEqual(src.match(FORBIDDEN), null);
     if (file == "src/rules.js") return;
-    // The check lets one `value` through: the `layout-shift` entry value.
     assert.equal((src.match(/\bvalue\b/g) || []).length, 1);
-    // The check lets one `attributes` through: the key in the object that goes to `MutationObserver.observe`.
     assert.equal((src.match(/\battributes\b/g) || []).length, 1);
     assert.match(src, /\battributes(: true \}|:!0\})\)/);
   });
@@ -39,7 +34,6 @@ const child = (tag, parent, extra) => {
   parent.children.push(c);
   return c;
 };
-// This function runs the built tracker. It gives the handlers, the stubs and helpers.
 const tracker = ({ pathname = "/pricing", referrer = "https://www.Google.com/search?q=x", types = [], location = {} } = {}) => {
   const on = {}, opts = {}, html = el("HTML"), body = child("BODY", html);
   const t = { on, opts, body, sent: [], fetched: [], timers: [], obs: {}, now: 0, beacon: [] };
@@ -98,9 +92,6 @@ test("C1: the first flush has f=1, the next flush has f=0 and only the deltas, a
   const [a, b, ...rest] = t.beacons();
   assert.equal(rest.length, 0);
   assert.equal(t.sent[0][0], "https://example.com/api/t");
-  // The hide flush adds the waiting button click as not dead.
-  // Dwell is in 5 s steps: 7.4 s gives 5, and the remaining 2.4 s with 5.2 s gives 10.
-  // The pagehide flush has no new data and a total dwell of 12.6 s (qb 0), thus the tracker skips it.
   assert.deepEqual([a.f, a.qb, a.dw, a.clk, a.r, a.d, a.sc, a.lcp, a.cls], [1, 0, 5, [["main:nth-child(2)>button:nth-child(1)", 1, 0, 0]], "google.com", "m", 5, -1, -1]);
   assert.deepEqual([b.f, b.qb, b.dw, b.clk.length, b.sc], [0, 0, 10, 0, 5]);
   assert.ok(valid(a) && valid(b));
@@ -123,13 +114,11 @@ test("C5: a click and a hide at once: the hide beacon has the click with dead 0,
 });
 
 test("C2: quick exit is set at pagehide from the total foreground dwell", () => {
-  // The total is less than 5 s. Thus the pagehide flush has qb 1, and the tracker sends it with no other data.
   let { t } = page();
   t.tick(2000);
   t.hide();
   t.on.pagehide();
   assert.deepEqual(t.beacons().map((b) => [b.f, b.qb, b.dw]), [[1, 0, 0], [0, 1, 0]]);
-  // 3 s, then 3 s after a hide: 6 s in total, thus qb is 0. The pagehide flush then has no data and is skipped.
   ({ t } = page());
   t.tick(3000);
   t.hide();
@@ -138,7 +127,6 @@ test("C2: quick exit is set at pagehide from the total foreground dwell", () => 
   t.tick(3000);
   t.on.pagehide();
   assert.deepEqual(t.beacons().map((b) => [b.f, b.qb, b.dw]), [[1, 0, 5]]);
-  // Only the first pagehide sets qb. After the page comes back from the back/forward cache, a second pagehide sends qb 0.
   ({ t } = page());
   t.tick(1000);
   t.on.pagehide();
@@ -155,7 +143,6 @@ test("C2: a pagehide with persisted true sends qb 0; a later pagehide uses the t
   t.on.pageshow({ persisted: true });
   t.tick(10000);
   t.on.pagehide({ persisted: false });
-  // 1 s and 10 s give 11 s in total, thus the second pagehide also sends qb 0.
   assert.deepEqual(t.beacons().map((b) => [b.f, b.qb, b.dw]), [[1, 0, 0], [0, 0, 10]]);
   ({ t } = page());
   t.tick(1000);
@@ -185,8 +172,6 @@ test("C1: a back/forward cache pageshow continues the page load with no new page
   t.on.visibilitychange();
   t.tick(4000);
   t.hide();
-  // The 1 s gives 0, and the remaining 1 s goes into the next flush: 1 s + 4 s gives 5.
-  // The hidden flush after pagehide has no data, thus the tracker skips it. Only the pagehide flush has qb 1.
   assert.deepEqual(t.beacons().map((b) => [b.f, b.dw, b.qb]), [[1, 0, 1], [0, 5, 0]]);
 });
 
@@ -248,7 +233,6 @@ test("C5: rage is 3 clicks on one path in 1 s, not 3 clicks at 0, 990 and 1980 m
   const { t, btn } = page(), slow = child("DIV", btn.parentElement);
   for (const ms of [0, 400, 500]) t.tick(ms), t.click(btn);
   for (const ms of [0, 990, 990]) t.tick(ms), t.click(slow);
-  // Wait for more than the 1 s window. Thus the timers add the clicks, not the flush.
   t.tick(1000);
   assert.equal(t.timers.length, 0);
   t.hide();
@@ -392,7 +376,6 @@ test("README.md and docs/research.md give the 3,072-byte budget and the quick-ex
   for (const f of ["README.md", "docs/research.md"]) assert.match(read(f), /at most 3,072 bytes gzip/, f);
   assert.doesNotMatch(read("README.md"), /3 KB/);
   assert.match(read("docs/research.md"), /quick exit means total foreground dwell less than 5 s, set at pagehide/);
-  // The SQL binding applies sample weights. The docs must not give manual weights.
   assert.doesNotMatch(read("docs/research.md"), /sum\(_sample_interval\)|\* _sample_interval/);
   assert.doesNotMatch(read("docs/research.md"), /2\.5 s|__probe/);
 });
@@ -401,13 +384,13 @@ test("README.md and docs/research.md give the 3,072-byte budget and the quick-ex
 test("later maxima replace earlier snapshots after tab switches without another pageview", async () => {
   const t = tracker({ types: ["largest-contentful-paint", "layout-shift"] });
   const lcp = t.obs["largest-contentful-paint"], cls = t.obs["layout-shift"];
-  t.hide(); // LCP is unknown, but CLS is a measured zero.
+  t.hide();
   t.show();
   t.win.scrollY = 600;
   t.on.scroll();
   lcp.q.push({ startTime: 1200 });
   cls.q.push({ startTime: 100, value: 0.05 });
-  t.hide(); // No dwell, clicks or errors: maxima alone must cause a flush.
+  t.hide();
   t.show();
   t.win.scrollY = 1000;
   t.on.scroll();
@@ -415,7 +398,7 @@ test("later maxima replace earlier snapshots after tab switches without another 
   cls.q.push({ startTime: 200, value: 0.04 });
   t.on.pagehide({ persisted: true });
   t.on.pageshow({ persisted: true });
-  t.hide(); // No repeated correction after a back/forward cache restore.
+  t.hide();
   assert.deepEqual(t.beacons().map(({ f, sc, lcp, cls, prev }) => [f, sc, lcp, cls, prev]), [
     [1, 5, -1, 0, undefined], [0, 8, 1200, 50, [5, -1, 0]], [0, 10, 2100, 90, [8, 1200, 50]],
   ]);

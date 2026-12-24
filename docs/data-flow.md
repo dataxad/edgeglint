@@ -89,7 +89,8 @@ The collector has no archive or deletion API.
 
 `wrangler.jsonc` starts observability and invocation logs with `redact_query_string: true`.
 Query redaction does not remove URL paths or guarantee redaction in other Cloudflare request-record services.
-[Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/) currently keep Free logs for 3 days and Paid logs for 7 days.
+[Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/) keep logs for 7 days on Free and Paid (checked 2026-12-23).
+An invocation log holds request headers, which can include the client IP.
 
 Check the actual plan, sampling, exports, Logpush destinations and host settings before deployment.
 Host request logs can have other fields and retention. The three-month dataset policy does not include them.

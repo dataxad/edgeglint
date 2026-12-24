@@ -4,9 +4,11 @@ Read the one-page designs first (`docs/one-page/`, one SVG per system, shown as 
 
 ## One-page designs
 - [[one-page/privacy-solution]]: level 0 as deployed; the seven gates, the row, the read path, the level ladder, bot defence as an optional layer.
+- [[one-page/cloudflare-join]]: PROPOSED (#60); which half edgeglint keeps, the table joined by path and day, the version on errors, the build order.
 
 ## System notes
 - [[privacy-solution]]: sources, gate order, fields, levels, the bot-defence layer and the legal limits.
+- [[cloudflare-join]]: PROPOSED (#60); the join to Cloudflare's HTTP analytics, fields that stop, sources and open checks.
 
 ## Live artifacts
 

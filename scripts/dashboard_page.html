@@ -11,6 +11,7 @@
 .eg-nav a{padding:var(--cds-pad-xs) var(--cds-pad-sm);border:1px solid var(--color-border-line);border-radius:var(--cds-radius);color:var(--color-fg);text-decoration:none;font-size:var(--cds-font-size-caption)}
 .eg-sec{display:grid;gap:var(--cds-gap-md);min-width:0;scroll-margin-top:var(--cds-pad-lg)}
 .eg-sec>h2{margin:0;font-size:var(--cds-font-size-heading);font-weight:var(--cds-font-weight-medium)}
+.eg-sec>h3{margin:0;font-size:var(--cds-font-size-body);font-weight:var(--cds-font-weight-medium)}
 .eg-note{margin:0;color:var(--color-fg-muted);font-size:var(--cds-font-size-caption);max-width:80ch}
 .eg-tiles{display:grid;gap:var(--cds-gap-md);grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr))}
 .eg-tile{background:var(--color-panel);border:1px solid var(--color-border-line);border-radius:var(--cds-radius);padding:var(--cds-pad-md);display:grid;gap:var(--cds-gap-xs)}
@@ -31,7 +32,7 @@
 <header class="eg-head">
 <h1 class="eg-title">edgeglint dashboard</h1>
 <p class="eg-lede"><b data-draw="fact" data-source="facts" data-field="value" data-where="key=open_issues">—</b> open issues and <b data-draw="fact" data-source="facts" data-field="value" data-where="key=open_prs">—</b> open pull requests on edgeglint-dev; the public mirror is <b data-draw="fact" data-source="facts" data-field="value" data-where="key=mirror">—</b> with dev main. Collected <span data-draw="fact" data-source="facts" data-field="value" data-where="key=collected_at">—</span>.</p>
-<nav class="eg-nav" aria-label="Sections"><a href="#now">Now</a><a href="#issues">Issues</a><a href="#prs">Pull requests</a><a href="#milestones">Milestones</a><a href="#merges">Merges</a><a href="#tags">Tags</a><a href="#sources">Sources</a></nav>
+<nav class="eg-nav" aria-label="Sections"><a href="#now">Now</a><a href="#observability">Observability</a><a href="#issues">Issues</a><a href="#prs">Pull requests</a><a href="#milestones">Milestones</a><a href="#merges">Merges</a><a href="#tags">Tags</a><a href="#sources">Sources</a></nav>
 </header>
 
 <section class="eg-sec" id="now">
@@ -45,6 +46,22 @@
 <div class="eg-tile"><span class="eg-lab">Days since the last merge</span><span class="eg-val" data-draw="fact" data-source="facts" data-field="value" data-where="key=days_since_merge">—</span><span class="eg-note">last merge <span data-draw="fact" data-source="facts" data-field="value" data-where="key=last_merge">—</span></span></div>
 <div class="eg-tile"><span class="eg-lab">Latest tag</span><span class="eg-val" data-draw="fact" data-source="facts" data-field="value" data-where="key=latest_tag">—</span><span class="eg-note"><span data-draw="fact" data-source="facts" data-field="value" data-where="key=public_releases">—</span> public GitHub releases</span></div>
 </div>
+</section>
+
+<section class="eg-sec" id="observability">
+<h2>Cloudflare Observability and EdgeGlint, 2026-12-23</h2>
+<p class="eg-note">Nothing at Cloudflare was switched on for this study.</p>
+<h3 id="obs-options">The choice</h3>
+<div class="eg-box"><table data-source="obsopt" data-row-key="option"><thead><tr><th data-field="option">Option</th><th data-field="pick">Advice</th><th data-field="means">What it means</th><th data-field="cost">Cost</th><th data-field="undo">Undo</th></tr></thead><tbody data-draw="rows"></tbody></table></div>
+<h3 id="obs-monitors">Proposed monitors</h3>
+<p class="eg-note">They read sampled HTTP analytics, so no logs need switching on. Thresholds are first guesses: check them in the 7-day preview before saving.</p>
+<div class="eg-box"><table data-source="obsmon" data-row-key="name"><thead><tr><th data-field="name">Monitor</th><th data-field="account">Account</th><th data-field="rule">Counts</th><th data-field="threshold">Alert at</th><th data-field="who">Told</th><th data-field="cost">Cost</th></tr></thead><tbody data-draw="rows"></tbody></table></div>
+<h3 id="obs-past">Would Cloudflare have shown our past problems?</h3>
+<div class="eg-box"><table data-source="obspast" data-row-key="problem"><thead><tr><th data-field="problem">Problem</th><th data-field="verdict">Shown</th><th data-field="known">What we know</th><th data-field="setup">Setting then</th><th data-field="shown">What it would have shown</th></tr></thead><tbody data-draw="rows"></tbody></table></div>
+<h3 id="obs-compare">Cloudflare against EdgeGlint</h3>
+<div class="eg-box"><table data-source="obsvs" data-row-key="feature"><thead><tr><th data-field="feature">Feature</th><th data-field="verdict">Cloudflare</th><th data-field="how">With what</th><th data-field="reason">Reason to keep EdgeGlint</th></tr></thead><tbody data-draw="rows"></tbody></table></div>
+<h3 id="obs-menu">What is in the new menu</h3>
+<div class="eg-box"><table data-source="obscf" data-row-key="item"><thead><tr><th data-field="item">Item</th><th data-field="what">What it does</th><th data-field="covers">Covers</th><th data-field="keep">Kept for</th><th data-field="price">Price</th><th data-field="billing">Billing from</th><th data-field="status">Status</th><th data-field="data">Data it keeps</th><th data-field="title">Source</th></tr></thead><tbody data-draw="rows"></tbody></table></div>
 </section>
 
 <section class="eg-sec" id="issues">
@@ -75,7 +92,7 @@
 
 <section class="eg-sec" id="sources">
 <h2>Sources and refresh</h2>
-<p class="eg-note">artifact-keeper runs <code>python3 scripts/dashboard_artifact.py</code> at origin/main of dataxad/edgeglint-dev every hour and sends the dataset when it changed. Issues, pull requests, milestones and the two main commits come from the GitHub API; tags from Git. The mirror compares the tree of dev main with the tree of public main. A value the generator could not read stays blank.</p>
+<p class="eg-note">artifact-keeper runs <code>python3 scripts/dashboard_artifact.py</code> at origin/main of dataxad/edgeglint-dev every hour and sends the dataset when it changed. Issues, pull requests, milestones and the two main commits come from the GitHub API; tags from Git. The mirror compares the tree of dev main with the tree of public main. A value the generator could not read stays blank. The Observability tables are a hand-written file attached to this dashboard on the date shown; it is not in the repository.</p>
 </section>
 </div>
 
@@ -87,6 +104,11 @@ dash.calc('prs', {inputs: ['work'], fn: (work) => work.filter((r) => r.t === 'pr
 dash.calc('merges', {inputs: ['work'], fn: (work) => work.filter((r) => r.t === 'merge'), title: 'Recent merges', description: 'Rows of type merge in the work dataset.'});
 dash.calc('milestones', {inputs: ['work'], fn: (work) => work.filter((r) => r.t === 'milestone'), title: 'Milestones', description: 'Rows of type milestone in the work dataset.'});
 dash.calc('tags', {inputs: ['work'], fn: (work) => work.filter((r) => r.t === 'tag'), title: 'Tags', description: 'Rows of type tag in the work dataset.'});
+dash.calc('obscf', {inputs: ['observability'], fn: (observability) => observability.filter((r) => r.t === 'cf'), title: 'Observability menu', description: 'Rows of type cf in the observability dataset.'});
+dash.calc('obsvs', {inputs: ['observability'], fn: (observability) => observability.filter((r) => r.t === 'vs'), title: 'Cloudflare against EdgeGlint', description: 'Rows of type vs in the observability dataset.'});
+dash.calc('obspast', {inputs: ['observability'], fn: (observability) => observability.filter((r) => r.t === 'past'), title: 'Past problems', description: 'Rows of type past in the observability dataset.'});
+dash.calc('obsmon', {inputs: ['observability'], fn: (observability) => observability.filter((r) => r.t === 'mon'), title: 'Proposed monitors', description: 'Rows of type mon in the observability dataset.'});
+dash.calc('obsopt', {inputs: ['observability'], fn: (observability) => observability.filter((r) => r.t === 'opt'), title: 'Options', description: 'Rows of type opt in the observability dataset.'});
 </script>
 <script>
 (() => {
@@ -95,12 +117,12 @@ dash.calc('tags', {inputs: ['work'], fn: (work) => work.filter((r) => r.t === 't
   const link = (href, text) => {
     const a = document.createElement('a');
     a.textContent = text;
-    if (/^https:\/\/github\.com\//.test(href)) a.href = href;
+    if (/^https:\/\/(github\.com|developers\.cloudflare\.com)\//.test(href)) a.href = href;
     return a;
   };
   const pill = (text) => {
     const s = document.createElement('span');
-    s.className = 'eg-pill eg-' + ({'in sync': 'ok', differs: 'bad', ready: 'ok', draft: 'muted', open: 'ok', closed: 'muted'}[text] || 'muted');
+    s.className = 'eg-pill eg-' + ({'in sync': 'ok', differs: 'bad', ready: 'ok', draft: 'muted', open: 'ok', closed: 'muted', recommended: 'ok', yes: 'ok', 'does it': 'ok', no: 'bad', 'does not': 'bad'}[text] || 'muted');
     s.textContent = text;
     return s;
   };
@@ -126,7 +148,7 @@ dash.calc('tags', {inputs: ['work'], fn: (work) => work.filter((r) => r.t === 't
         const td = document.createElement('td');
         const v = r[f] === null || r[f] === undefined ? '' : String(r[f]);
         if (f === 'title' && r.url) td.append(link(r.url, v));
-        else if (f === 'state') td.append(pill(v));
+        else if (f === 'state' || f === 'verdict' || f === 'pick') td.append(pill(v));
         else td.textContent = v;
         tr.append(td);
       }

@@ -118,10 +118,19 @@ const diagnostic = async (request, env) => {
     ["c17", `SELECT blob2 AS k FROM ${ds} ${ws} GROUP BY blob2 LIMIT 5`],
     ["c18", `SELECT blob2 AS kk FROM ${ds} ${ws} GROUP BY blob2 LIMIT 5`],
   ];
+  const http = "FROM events.httpRequests WHERE timestamp >= $start AND clientRequestHttpHost IN ($site, $www)";
+  const status = "edgeResponseStatus", day = "toStartOfInterval(timestamp, INTERVAL '1' DAY)";
+  const week = { start: params.start, site: params.site, www: "www." + params.site }, last = { ...week, start: ago(864e5) };
+  queries.push(
+    ["h01", `SELECT ${status}, count() AS n ${http} GROUP BY ${status} ORDER BY n DESC LIMIT 50`, last],
+    ["h02", `SELECT ${status}, count() AS n ${http} AND clientRequestPath = '/' GROUP BY ${status} ORDER BY n DESC LIMIT 50`, last],
+    ["h03", `SELECT ${status}, count() AS n ${http} AND clientRequestPath LIKE '/api/%' GROUP BY ${status} ORDER BY n DESC LIMIT 50`, last],
+    ["h04", `SELECT ${day}, clientRequestPath, ${status}, count() AS n ${http} GROUP BY ${day}, clientRequestPath, ${status} ORDER BY n DESC LIMIT 1000`, week],
+  );
   const candidates = [];
-  for (const [id, query] of queries) {
+  for (const [id, query, own = params] of queries) {
     try {
-      const result = await env.ANALYTICS_SQL.query({ query, params });
+      const result = await env.ANALYTICS_SQL.query({ query, params: own });
       candidates.push({ id, sql: query, ok: true, rows: result.data.length, error: null });
     } catch (e) {
       candidates.push({ id, sql: query, ok: false, rows: null, error: String(e?.message ?? e ?? "").slice(0, 300) });

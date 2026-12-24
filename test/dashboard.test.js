@@ -140,6 +140,14 @@ test("diag: cookie and bearer run all candidates in sequence with no cache", asy
     `SELECT blob2 AS k FROM ${ds} ${ws} GROUP BY blob2 LIMIT 5`,
     `SELECT blob2 AS kk FROM ${ds} ${ws} GROUP BY blob2 LIMIT 5`,
   ];
+  const owned = expected.length, http = "FROM events.httpRequests WHERE timestamp >= $start AND clientRequestHttpHost IN ($site, $www)";
+  const byStatus = "GROUP BY edgeResponseStatus ORDER BY n DESC LIMIT 50";
+  expected.push(
+    `SELECT edgeResponseStatus, count() AS n ${http} ${byStatus}`,
+    `SELECT edgeResponseStatus, count() AS n ${http} AND clientRequestPath = '/' ${byStatus}`,
+    `SELECT edgeResponseStatus, count() AS n ${http} AND clientRequestPath LIKE '/api/%' ${byStatus}`,
+    `SELECT ${day}, clientRequestPath, edgeResponseStatus, count() AS n ${http} GROUP BY ${day}, clientRequestPath, edgeResponseStatus ORDER BY n DESC LIMIT 1000`,
+  );
   const previousCache = globalThis.caches;
   globalThis.caches = { default: {
     match: () => assert.fail("diag must not read the cache"),
@@ -168,9 +176,13 @@ test("diag: cookie and bearer run all candidates in sequence with no cache", asy
       const start = calls[0].params.start;
       assert.equal(new Date(start).toISOString(), start);
       assert.ok(Date.parse(start) >= before - 7 * 864e5 && Date.parse(start) <= after - 7 * 864e5);
-      for (const q of calls) assert.deepEqual(q.params, { start, site: "owner.example", kind: "pv" });
+      for (const q of calls.slice(0, owned)) assert.deepEqual(q.params, { start, site: "owner.example", kind: "pv" });
+      const hosts = { site: "owner.example", www: "www.owner.example" }, last = calls[owned].params.start;
+      assert.ok(Date.parse(last) >= before - 864e5 && Date.parse(last) <= after - 864e5);
+      for (const q of calls.slice(owned, -1)) assert.deepEqual(q.params, { ...hosts, start: last });
+      assert.deepEqual(calls.at(-1).params, { ...hosts, start });
       assert.deepEqual(await res.json(), { candidates: expected.map((sql, i) => ({
-        id: "c" + String(i + 1).padStart(2, "0"), sql, ok: i != 1,
+        id: i < owned ? "c" + String(i + 1).padStart(2, "0") : "h" + String(i - owned + 1).padStart(2, "0"), sql, ok: i != 1,
         rows: i == 1 ? null : i == 2 ? 0 : 2, error: i == 1 ? error.slice(0, 300) : null,
       })) });
     }

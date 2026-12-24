@@ -163,7 +163,8 @@ Scripts can send `Authorization: Bearer <DASH_KEY>` to `/api/t/dash/data?site=ex
 The permitted day values are `1`, `7`, `30` and `90`; types are `pv`, `clk`, `err`, `out`, `cwv` and `sites`.
 
 `DASH_DEMO=1` uses generic fixture data without a binding. The footer shows the build version and Git SHA.
-With owner authentication, `/api/t/dash/data?kind=diag` runs 18 SQL queries in sequence and reports each result without a cache.
+With owner authentication, `/api/t/dash/data?kind=diag` runs 22 SQL queries in sequence and reports each result without a cache.
+Queries `h01` to `h04` test if the binding can read Cloudflare's HTTP request counts by status and path. The report gives row counts only, no paths.
 
 ## Health probe
 

@@ -42,7 +42,7 @@ test("the bundled dashboard fetches data with keepNames", async () => {
   };
   await runInNewContext(script[2], { document, fetch, location: { hostname: "example.com" } }, { timeout: 1000 });
   await new Promise(setImmediate);
-  assert.deepEqual(requests.map((url) => url.searchParams.get("kind")), ["sites", "pv", "cwv", "clk", "err", "out"]);
+  assert.deepEqual(requests.map((url) => url.searchParams.get("kind")), ["sites", "pv", "cwv", "clk", "err", "out", "join"]);
   assert.ok(requests.every((url) => url.pathname === "/api/t/dash/data"));
   assert.ok(ids.site.children.length > 0);
   assert.ok(ids.main.children.length > 1);
@@ -52,5 +52,5 @@ test("the bundled dashboard fetches data with keepNames", async () => {
   ids.site.value = "other.example";
   ids.days.value = "30";
   await ids.days.onchange();
-  assert.ok(requests.slice(-5).every((url) => url.searchParams.get("site") === "other.example" && url.searchParams.get("days") === "30"));
+  assert.ok(requests.slice(-6).every((url) => url.searchParams.get("site") === "other.example" && url.searchParams.get("days") === "30"));
 });

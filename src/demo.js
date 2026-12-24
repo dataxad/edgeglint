@@ -21,6 +21,15 @@ export default {
       { path: "/", el: "<img src=x onerror=alert(1)>", clicks: 7, rage: 0, dead: 7 },
     ],
   },
-  err: { rows: [{ class: "TypeError", script: "/app.js", line: 120, n: 44 }, { class: "Other", script: "inline", line: 3, n: 5 }, { class: "Error", script: "ext", line: 0, n: 9 }] },
+  err: { rows: [{ class: "TypeError", script: "/app.js", line: 120, version: "6f1c2a9e-0b7d-4c1e-9a55-2d3e4f5a6b7c", n: 44 }, { class: "Other", script: "inline", line: 3, version: "older", n: 5 }, { class: "Error", script: "ext", line: 0, version: "", n: 9 }] },
+  get join() {
+    const at = (i) => day(i).slice(0, 10), row = (path, pages, dwell, errors, s4, s5, days = []) => ({ path, pages, dwell, errors, s4, s5, days });
+    return { reason: null, since: null, cut: false, rows: [
+      row("/signup", 60, 900, 31, 0, 0, [{ day: at(5), errors: 31, versions: ["6f1c2a9e-0b7d-4c1e-9a55-2d3e4f5a6b7c"], s4: 0, s5: 0 }]),
+      row("/api/contact", null, null, null, null, 18, [{ day: at(4), errors: null, versions: [], s4: null, s5: 18 }]),
+      row("/pricing", 120, 4800, 0, 2, 0, [{ day: at(6), errors: 0, versions: [], s4: 2, s5: 0 }]),
+      row("/<script>alert(1)</script>", 3, 15, 0, null, null),
+    ] };
+  },
   out: { rows: [{ kind: "out", target: "github.com", n: 210 }, { kind: "dl", target: "pdf", n: 64 }] },
 };

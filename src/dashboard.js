@@ -1,6 +1,6 @@
 import VERSION from "./version.js";
 import DEMO from "./demo.js";
-import { siteOf, isProbe, probeKey, readBody, PROBE } from "./rules.js";
+import { siteOf, siteAllowed, hostOk, routeMatch, normPath, pathOk, isProbe, probeKey, readBody, PROBE } from "./rules.js";
 
 export const sql = (env, { kind, site, start, select, where = "", tail = "", params = {} }) => ({
   query: `SELECT ${select} FROM events.analyticsEngine."${env.DATASET || "edgeglint"}" WHERE timestamp >= $start${kind ? " AND blob1 = $kind" : ""}${site ? " AND index1 = $site" : ""}${where} ${tail}`.trim(),
@@ -28,11 +28,80 @@ export const QUERIES = {
   },
   cwv: { lcp: vital("double5"), cls: vital("double6") },
   clk: { rows: { select: `blob2 AS path, blob3 AS el, ${sum("double1")} AS clicks, ${sum("double2")} AS rage, ${sum("double3")} AS dead`, tail: "GROUP BY blob2, blob3 ORDER BY sum(double1) DESC LIMIT 30" } },
-  err: { rows: { select: `blob3 AS class, blob4 AS script, double1 AS line, ${sum("double3")} AS n`, tail: "GROUP BY blob3, blob4, double1 ORDER BY sum(double3) DESC LIMIT 30" } },
+  err: { rows: { select: `blob3 AS class, blob4 AS script, double1 AS line, blob5 AS version, ${sum("double3")} AS n`, tail: "GROUP BY blob3, blob4, double1, blob5 ORDER BY sum(double3) DESC LIMIT 30" } },
   out: { rows: { select: `blob3 AS kind, blob4 AS target, ${sum("double1")} AS n`, tail: "GROUP BY blob3, blob4 ORDER BY sum(double1) DESC LIMIT 30" } },
 };
 export const build = (env, kind, site, start) =>
   Object.entries(QUERIES[kind]).map(([name, q]) => [name, q.one, sql(env, { ...q, kind: kind == "clk" || kind == "err" || kind == "out" ? kind : "pv", site: q.site === false ? null : site, start })]);
+
+const DAY = "toStartOfInterval(timestamp, INTERVAL '1' DAY)", JOIN_LIMIT = 1000;
+// https://developers.cloudflare.com/analytics/graphql-api/limits/ gives at least 31 days for this data; the SQL API gives no number.
+const HTTP_DAYS = 31;
+export const joinQueries = (env, site, days, routes, now = Date.now()) => {
+  const start = new Date(now - days * 864e5).toISOString();
+  const by = (kind, select, group) => sql(env, { kind, site, start, select: `${DAY} AS k, blob2 AS path, ${select} AS n`, tail: `GROUP BY ${DAY}, blob2${group} ORDER BY n DESC LIMIT ${JOIN_LIMIT}` });
+  const out = { pages: by("pv", `${sum("double4")} AS dwell, ${PV}`, ""), errors: by("err", `blob5 AS version, ${sum("double3")}`, ", blob5") };
+  const list = (typeof routes == "string" ? routes.split(",") : routes || []).map((r) => r.trim()).filter(Boolean);
+  if (!list.length) return out;
+  const params = { start: days > HTTP_DAYS ? new Date(Math.floor(now / 864e5 - HTTP_DAYS + 1) * 864e5).toISOString() : start, site, www: "www." + site }, exact = [], like = [];
+  for (const r of new Set(list)) {
+    if (!r.endsWith("/*") && !pathOk(r)) continue;
+    const p = r.replace(/\*$/, "%").replace(/:(x|long)(?=\/|$)/g, "%");
+    for (const v of p.endsWith("%") || p == "/" ? [p] : [p, p + "/"]) {
+      const name = "r" + (exact.length + like.length);
+      params[name] = v;
+      (p.includes("%") ? like : exact).push("$" + name);
+    }
+  }
+  const from = "FROM events.httpRequests WHERE timestamp >= $start AND clientRequestHttpHost IN ($site, $www)";
+  const paths = [exact.length && `clientRequestPath IN (${exact.join(", ")})`, ...like.map((p) => `clientRequestPath LIKE ${p}`)].filter(Boolean).join(" OR ");
+  const status = (where, extra) => ({ query: `SELECT ${DAY} AS k, clientRequestPath AS path, ${N} AS n ${from} AND ${where} GROUP BY ${DAY}, clientRequestPath ORDER BY n DESC LIMIT ${JOIN_LIMIT}`, params: extra });
+  const hosts = { start: params.start, site, www: params.www };
+  return { ...out, held: { query: `SELECT ${DAY} AS k, ${N} AS n ${from} GROUP BY ${DAY}`, params: hosts }, ...(paths && { s4: status(`edgeResponseStatus >= 400 AND edgeResponseStatus < 500 AND (${paths})`, params) }), s5: status("edgeResponseStatus >= 500", hosts) };
+};
+
+export const merge = ({ pages, errors, held, s4, s5 = [] }, ok) => {
+  const table = new Map(), day = (r) => String(r.k).slice(0, 10), num = (x) => Number(x) || 0;
+  const cell = (path, r) => {
+    if (!table.has(path)) table.set(path, new Map());
+    const days = table.get(path), k = day(r);
+    if (!days.has(k)) days.set(k, { day: k, pages: 0, dwell: 0, errors: 0, versions: [], s4: 0, s5: 0 });
+    return days.get(k);
+  };
+  for (const r of pages) if (!r.path.startsWith(PROBE)) { const c = cell(r.path, r); c.pages += num(r.n); c.dwell += num(r.dwell); }
+  for (const r of errors) if (!r.path.startsWith(PROBE)) { const c = cell(r.path, r); c.errors += num(r.n); if (r.version) c.versions.push(r.version); }
+  for (const r of s4 || []) { const p = normPath(r.path); if (p != "/other" && ok(p)) cell(p, r).s4 += num(r.n); }
+  for (const r of s5) { const p = normPath(r.path); if (p != "/other") cell(p, r).s5 += num(r.n); }
+  const has = new Set((held || []).filter((r) => num(r.n)).map(day));
+  const total = (days, k) => { const v = days.map((d) => d[k]).filter((x) => x != null); return v.length ? v.reduce((a, b) => a + b, 0) : null; };
+  const rows = [...table].map(([path, m]) => {
+    const page = path == "/other" || !ok || ok(path) || [...m.values()].some((d) => d.pages || d.errors);
+    const days = [...m.values()].sort((a, b) => (a.day < b.day ? 1 : -1)).map((d) => ({
+      ...d, ...(!page && { pages: null, dwell: null, errors: null }),
+      s4: s4 && has.has(d.day) && path != "/other" && ok?.(path) ? d.s4 : null, s5: has.has(d.day) && path != "/other" ? d.s5 : null,
+    }));
+    return { path, ...Object.fromEntries(["pages", "dwell", "errors", "s4", "s5"].map((k) => [k, total(days, k)])), days: days.filter((d) => d.errors || d.s4 || d.s5) };
+  });
+  return rows.sort((a, b) => b.s5 + b.errors - a.s5 - a.errors || b.s4 - a.s4 || b.pages - a.pages);
+};
+
+const join = async (env, site, days, routes, self) => {
+  const allowed = hostOk(site) && (env.SITES ? siteAllowed(site, env.SITES) : site == self);
+  const { pages, errors, ...http } = joinQueries(env, site, days, allowed ? routes : null), ok = routeMatch(routes);
+  const all = async (qs) => Object.fromEntries(await Promise.all(Object.entries(qs).map(async ([k, q]) => [k, await rows(env, q)])));
+  const server = async () => {
+    if (!allowed) return { reason: "No server numbers: SITES does not allow this site, or SITES is not set." };
+    if (!http.held) return { reason: "No server numbers: ROUTES is not set." };
+    const { s4, ...rest } = http, why = (e) => String(e?.message ?? e ?? "").slice(0, 300);
+    const [main, client] = await Promise.allSettled([all(rest), s4 ? all({ s4 }) : {}]);
+    if (main.status == "rejected") return { reason: "No server numbers: the Cloudflare query failed. " + why(main.reason) };
+    if (!main.value.held.length) return { reason: "No server numbers: Cloudflare returned no request data for this site." };
+    return client.status == "rejected" ? { ...main.value, reason: "No 4xx numbers: the Cloudflare query failed. " + why(client.reason) } : { ...main.value, ...client.value };
+  };
+  const [browser, { reason = null, ...cloud }] = await Promise.all([all({ pages, errors }), server()]);
+  const since = (cloud.held || []).map((r) => String(r.k).slice(0, 10)).sort()[0] ?? null;
+  return { rows: merge({ ...browser, ...cloud }, ok), reason, since, cut: [browser.pages, browser.errors, cloud.s4, cloud.s5].some((l) => l?.length >= JOIN_LIMIT) };
+};
 
 const json = (body, status = 200, cache = "no-store") =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", "Cache-Control": cache, "X-Content-Type-Options": "nosniff" } });
@@ -140,15 +209,16 @@ const diagnostic = async (request, env) => {
 };
 
 const DAYS = new Set(["1", "7", "30", "90"]);
-const data = async (request, env, ctx) => {
+const data = async (request, env, ctx, { routes = env.ROUTES } = {}) => {
   if (!(await authed(request, env))) return notFound();
   const u = new URL(request.url).searchParams, kind = u.get("kind") ?? "pv", days = u.get("days") ?? "7", site = u.get("site") || siteOf(request);
   if (kind == "diag") return diagnostic(request, env);
-  if (!Object.hasOwn(QUERIES, kind) || !DAYS.has(days) || site.length > 80) return json({ error: "kind, days (1, 7, 30, 90) or site is not valid" }, 400);
+  if ((kind != "join" && !Object.hasOwn(QUERIES, kind)) || !DAYS.has(days) || site.length > 80) return json({ error: "kind, days (1, 7, 30, 90) or site is not valid" }, 400);
   if (env.DASH_DEMO == "1") return json(DEMO[kind]);
   if (!env.ANALYTICS_SQL) return json({ error: "no ANALYTICS_SQL binding" }, 503);
   return cached(keyOf(request, "/api/t/dash/data", { host: siteOf(request), site, kind, days }), ctx, async () => {
     try {
+      if (kind == "join") return json(await join(env, site.toLowerCase().replace(/^www\./, ""), Number(days), routes, siteOf(request)), 200, "max-age=60");
       const out = {};
       await Promise.all(build(env, kind, site, ago(days * 864e5)).map(async ([name, one, q]) => {
         const result = await rows(env, q);
@@ -276,12 +346,35 @@ export const CLIENT = `(() => {
     $("span", axis, String(list[0].k).slice(0, 10));
     $("span", axis, String(list.at(-1).k).slice(0, 10));
   };
+  const joined = (parent, j) => {
+    if (!j) return $("p", parent, "Cannot load this table.", "empty");
+    if (j.reason) $("p", parent, j.reason, "empty");
+    if (!j.rows.length) return $("p", parent, "No reports in this range.", "empty");
+    const table = $("table", parent, null, "joined"), head = $("tr", $("thead", table)), body = $("tbody", table);
+    for (const h of ["Path", "Measured pages", "Reading time", "Browser errors", "4xx", "5xx"]) $("th", head, h).scope = "col";
+    for (const r of j.rows.slice(0, 8)) {
+      const tr = $("tr", body), name = $("th", tr);
+      name.scope = "row";
+      const label = $("span", name, null, "path");
+      $("span", label, r.path, "rank-label");
+      const bad = r.days.slice(0, 4).map((d) => d.day + ": " + [[d.errors, "browser errors"], [d.s4, "4xx"], [d.s5, "5xx"]].filter(([n]) => n).map(([n, t]) => fmt(n) + " " + t).join(", ") + (d.versions.length ? " (version " + d.versions.join(", ") + ")" : ""));
+      tip(label, [r.path, ...bad].join(" · ") + (r.days.length > 4 ? \` · +\${r.days.length - 4} more days\` : ""));
+      $("td", tr, fmt(r.pages));
+      $("td", tr, r.pages ? fmt(r.dwell / r.pages) + "s" : "-");
+      for (const n of [r.errors, r.s4, r.s5]) $("td", tr, fmt(n), Number(n) ? "bad" : "");
+    }
+    const notes = ["Server counts are sampled and include bots; do not divide one column by another."];
+    if (j.rows.length > 8) notes.unshift(\`+\${j.rows.length - 8} more paths.\`);
+    if (j.since) notes.push("Server data starts " + j.since + ".");
+    if (j.cut) notes.push("A row limit was reached, so counts can be missing.");
+    $("p", parent, notes.join(" "), "empty");
+  };
   const devices = { s: "<600 px", m: "600–1023 px", l: "≥1024 px" };
   const load = async () => {
     const id = ++loadId;
     main.replaceChildren($("p", null, "Loading…"));
     try {
-      const [pv, cwv, clk, err, out] = await Promise.all(["pv", "cwv", "clk", "err", "out"].map(get));
+      const [pv, cwv, clk, err, out, join] = await Promise.all([...["pv", "cwv", "clk", "err", "out"].map(get), get("join").catch(() => null)]);
       if (id != loadId) return;
       main.replaceChildren();
       const t = pv.totals;
@@ -291,7 +384,7 @@ export const CLIENT = `(() => {
       metric(kpis, "Quick exits", fmt(t.quick_exits), "Visits that left quickly.");
       metric(kpis, "Avg scroll", t.avg_scroll == null ? "-" : fmt(t.avg_scroll, 0, 10) + "%", "Average maximum scroll depth on measured pageviews.");
       metric(kpis, "Avg dwell", t.avg_dwell == null ? "-" : fmt(t.avg_dwell) + "s", "Average time spent on a pageview.");
-      if (!Number(t.pageviews) && !clk.rows.length && !err.rows.length && !out.rows.length) {
+      if (!Number(t.pageviews) && !clk.rows.length && !err.rows.length && !out.rows.length && !join?.rows.length) {
         const s = card("No measurements yet", "wide");
         $("p", s, "Try another site or date range. Privacy and country rules can also stop collection.", "empty");
         return;
@@ -313,8 +406,9 @@ export const CLIENT = `(() => {
       const vitals = $("div", quality, null, "vitals");
       metric(vitals, "LCP average", cwv.lcp.avg == null ? "-" : fmt(cwv.lcp.avg) + "ms", \`Average of \${fmt(cwv.lcp.n)} measured LCP rows.\`);
       metric(vitals, "CLS average", cwv.cls.avg == null ? "-" : fmt(cwv.cls.avg, 3, 1e-3), \`Average of \${fmt(cwv.cls.n)} measured CLS rows.\`);
-      group(quality, "Errors", err.rows, (r) => r.class + " " + r.script + ":" + r.line);
+      group(quality, "Errors", err.rows, (r) => r.class + " " + r.script + ":" + r.line, 3, (r) => r.n, (r) => \`\${r.class} \${r.script}:\${r.line}: \${fmt(r.n)}\${r.version ? ", version " + r.version : ""}\`);
       group(quality, "Outbound & downloads", out.rows, (r) => \`\${r.kind == "dl" ? "." : ""}\${r.target}\`);
+      joined(card("Browser and server by path", "wide"), join);
     } catch (e) {
       if (id != loadId) return;
       main.replaceChildren($("p", null, "Cannot load the data: " + e.message));
@@ -343,9 +437,9 @@ header{min-height:86px;display:flex;align-items:center;justify-content:space-bet
 h1{font-size:23px;line-height:1.1;letter-spacing:-.03em;margin:4px 0 0}header p{margin:0;color:var(--dim);font-size:12px}
 .controls{display:flex;gap:12px}.controls label{display:grid;gap:3px;color:var(--dim);font-size:11px}
 select{font:500 13px system-ui,sans-serif;padding:6px 10px;min-width:100px;background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:7px}
-select:focus-visible,.metric:focus-visible,.rank:focus-visible,.mark:focus-visible,.more:focus-visible{outline:2px solid var(--mint);outline-offset:2px}
+select:focus-visible,.metric:focus-visible,.rank:focus-visible,.mark:focus-visible,.more:focus-visible,.path:focus-visible{outline:2px solid var(--mint);outline-offset:2px}
 .demo{display:inline-block;margin-left:10px;padding:1px 7px;border:1px solid var(--line);border-radius:4px;color:var(--dim);font-size:11px;font-weight:500;vertical-align:middle;text-transform:none;letter-spacing:0}
-main{display:grid;grid-template-columns:1.25fr 1fr 1fr;grid-template-rows:auto minmax(205px,1fr) minmax(340px,1.65fr);gap:12px;padding-top:14px;padding-bottom:10px;min-height:calc(100vh - 115px)}
+main{display:grid;grid-template-columns:1.25fr 1fr 1fr;grid-template-rows:auto minmax(205px,auto) minmax(340px,auto) auto;align-content:start;gap:12px;padding-top:14px;padding-bottom:10px;min-height:calc(100vh - 115px)}
 .card,.kpis{background:rgba(27,38,55,.96);border:1px solid var(--line);border-radius:12px;min-width:0}
 .card{padding:15px 17px;overflow:visible}.card h2{font-size:15px;line-height:1.2;letter-spacing:-.01em;margin:0 0 12px}
 .kpis{grid-column:1/-1;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));padding:10px 0}
@@ -363,10 +457,10 @@ main{display:grid;grid-template-columns:1.25fr 1fr 1fr;grid-template-rows:auto m
 .mark .tip{bottom:auto;top:calc(100% + 8px)}
 .mark:first-child .tip{left:0;transform:none}.mark:last-child .tip{left:auto;right:0;transform:none}
 .metric:hover .tip,.metric:focus-visible .tip,.rank:hover .tip,.rank:focus-visible .tip,.mark:hover .tip,.mark:focus-visible .tip{display:block}
+.joined{width:100%;border-collapse:collapse}.joined th,.joined td{padding:5px 8px;text-align:right;font-weight:400;border-top:1px solid var(--line);white-space:nowrap}.joined thead th{border-top:0;color:var(--dim);font-size:11px}.joined th:first-child{text-align:left;width:40%}.joined thead th{white-space:normal;vertical-align:bottom}.joined .bad{color:#ffb27a;font-weight:650}.path{position:relative;display:inline-block;vertical-align:bottom;max-width:100%;cursor:help}.path .rank-label{display:block;max-width:34ch}.path .tip{left:0;bottom:auto;top:calc(100% + 4px);transform:none}.path:hover .tip,.path:focus-visible .tip{display:block}
 .empty{color:var(--dim);margin:5px 0}.wide{grid-column:1/-1}footer{font-size:10px;color:var(--dim);padding-bottom:8px}
-@media(min-width:901px) and (min-height:750px){main{height:calc(100vh - 115px);max-height:790px}}
 @media(max-width:900px){main{grid-template-columns:1fr 1fr;grid-template-rows:auto;min-height:0}.kpis{grid-column:1/-1}.activity,.content{grid-column:auto}.audience{grid-column:1/-1}.quality{grid-column:1/-1}}
-@media(max-width:600px){header{display:block;padding:16px}header p{display:none}.controls{margin-top:12px}.controls label{flex:1}select{width:100%}main{display:block;padding:12px 16px}.card,.kpis{margin-bottom:12px}.card{padding:14px}.kpis{grid-template-columns:repeat(2,1fr)}.metric:nth-child(2n){border-right:0}.kpis .metric{padding:7px 12px}.metric strong{font-size:20px}.metric:nth-child(odd) .tip,.more .tip{left:0;transform:none}.metric:nth-child(even) .tip{left:auto;right:0;transform:none}.audience{display:block}.trend-plot{height:106px}.trend{height:100px}.trend-marks{height:100px}footer{padding:0 16px 12px}}
+@media(max-width:600px){header{display:block;padding:16px}header p{display:none}.controls{margin-top:12px}.controls label{flex:1}select{width:100%}main{display:block;padding:12px 16px}.card,.kpis{margin-bottom:12px}.card{padding:14px}.kpis{grid-template-columns:repeat(2,1fr)}.metric:nth-child(2n){border-right:0}.kpis .metric{padding:7px 12px}.metric strong{font-size:20px}.metric:nth-child(odd) .tip,.more .tip{left:0;transform:none}.metric:nth-child(even) .tip{left:auto;right:0;transform:none}.audience{display:block}.joined{font-size:12px}.joined th,.joined td{padding:5px 3px}.joined thead th{font-size:10px}.joined th:first-child{width:auto}.path .rank-label{max-width:12ch}.trend-plot{height:106px}.trend{height:100px}.trend-marks{height:100px}footer{padding:0 16px 12px}}
 </style></head><body>
 <header><div><div class="brand">edgeglint<i>●</i>${demo ? '<span class="demo">Demo data</span>' : ''}</div><h1>Site overview</h1><p>Page activity, engagement, and quality in one view.</p></div>
 <div class="controls"><label>Site<select id="site"></select></label>

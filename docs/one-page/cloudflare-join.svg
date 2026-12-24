@@ -21,7 +21,7 @@ text{font-family:"Avenir Next","Helvetica Neue",Helvetica,Arial,sans-serif;fill:
 </style>
 <rect width="1400" height="880" fill="#f4f6f8"/>
 <text x="40" y="54" class="title">One page, two halves: edgeglint sees the browser, Cloudflare the request</text>
-<text x="40" y="80" class="sub">edgeglint · PROPOSED, not built · issue #60 · 2026-12-24</text>
+<text x="40" y="80" class="sub">edgeglint · accepted; steps 1 to 3 built, step 4 not · issue #60 · 2026-12-24</text>
 
 <!-- sources -->
 <rect x="40" y="100" width="420" height="188" rx="10" class="ours"/>
@@ -63,7 +63,7 @@ text{font-family:"Avenir Next","Helvetica Neue",Helvetica,Arial,sans-serif;fill:
 <rect x="50" y="466" width="850" height="30" rx="4" fill="#fbe9e7"/>
 <text x="60" y="486">/signup</text><text x="400" y="486" class="e">60</text><text x="520" y="486" class="e">15 s</text><text x="640" y="486" class="e">31</text><text x="750" y="486" class="e">0</text><text x="860" y="486" class="e">0</text>
 <rect x="50" y="500" width="850" height="30" rx="4" fill="#fdf3e4"/>
-<text x="60" y="520">/api/contact</text><text x="400" y="520" class="e">-</text><text x="520" y="520" class="e">-</text><text x="640" y="520" class="e">-</text><text x="750" y="520" class="e">0</text><text x="860" y="520" class="e">18</text>
+<text x="60" y="520">/api/contact</text><text x="400" y="520" class="e">-</text><text x="520" y="520" class="e">-</text><text x="640" y="520" class="e">-</text><text x="750" y="520" class="e">-</text><text x="860" y="520" class="e">18</text>
 </g>
 <text x="60" y="556" class="s">/signup breaks in the browser while the server looks healthy.</text>
 <text x="60" y="576" class="s">/api/contact breaks on the server. A path outside the page list shows only when it returns a 5xx.</text>

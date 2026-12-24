@@ -1,6 +1,6 @@
 # Data flow and privacy notice
 
-Source review: 2026-10-28, after the later-maximum correction.
+Source review: 2026-10-28, after the later-maximum correction. The error version and the HTTP read were added on 2026-12-24.
 [Collector](../src/collect.js), [rules](../src/rules.js) and [tracker](../src/tracker.js) give the current behavior.
 This maps source behavior. It does not give approval for an adopter's deployed configuration.
 
@@ -41,6 +41,7 @@ All rows have the same three-month Analytics Engine retention.
 | err | blob2 | Same normalized and allowed `p` as the page row. |
 | err | blob3 | Error name from the `ERRS` allowlist, else `Other`. No message. |
 | err | blob4 | Error script: `ext`, `inline`, or normalized same-origin script path; disallowed routes become `other`. |
+| err | blob5 | Worker version ID of the collector when the tracker had the same ID; `older` when it did not. Empty without `CF_VERSION_METADATA`. |
 | err | double1 | Error line number, bounded to 0–1000000. |
 | err | double2 | Error column number, bounded to 0–1000000. |
 | err | double3 | Count for this error tuple; integer 1–10000. |
@@ -51,6 +52,8 @@ All rows have the same three-month Analytics Engine retention.
 | out | double1 | Count for the link category and target; integer 1–10000. |
 
 `v` validates schema version 1; the collector does not keep it as a field.
+Optional `ver` transmits, only with errors, the Worker version ID that the served tracker contained. All visitors of one release get the same ID.
+The collector compares it with its own ID and never stores the value from the browser.
 Optional `prev` transmits previous `sc`, `lcp` and `cls` maxima, not an identifier.
 A changed snapshot adds a negative-weight `pv` row with previous maxima and 0 counts.
 
@@ -77,6 +80,8 @@ Country codes, bot metadata, GPC, DNT and the opt-out cookie can stop collection
 
 A rejected beacon also sends 204. This is not ingestion proof.
 The dashboard reads rows through `ANALYTICS_SQL`; answers use a 60 s cache.
+It also reads Cloudflare's own HTTP request counts for the site's host, by day, path and status class. It stores none of them.
+These counts include all clients: excluded countries, GPC, DNT and opt-out do not apply to them. Paths go through `normPath` before display.
 
 The optional visitor opt-out cookie `t=0` lasts 13 months.
 Dashboard login uses a different HttpOnly authentication cookie for 30 days.
@@ -112,7 +117,7 @@ This template is not legal advice. Adapt it to the actual deployment before publ
 
 > We use edgeglint to understand how people use this website and where its interface needs improvement.
 > It records allowed page paths, referral domains, country codes, broad browser and operating-system information, and viewport width groups.
-> It also records scroll depth, foreground time, element click counts, error classes and locations, outbound domains, download types, and web performance.
+> It also records scroll depth, foreground time, element click counts, error classes and locations with the site version, outbound domains, download types, and web performance.
 > It uses no measurement cookies or visitor identifiers, but combinations of these fields can still be personal data.
 > Cloudflare processes requests on its network and retains measurement rows for three months in our account.
 > Our configuration excludes specified country codes and respects Global Privacy Control, Do Not Track and an explicit opt-out.

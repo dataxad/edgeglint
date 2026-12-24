@@ -30,7 +30,7 @@ test("a valid payload writes the expected rows", async () => {
   assert.deepEqual(rows, [
     { indexes: ["example.com"], blobs: ["pv", "/blog/post-1", "m", "example.org", "US", "Chrome 130", "macOS"], doubles: [1, 7, 1, 0, 1200, 40, 1] },
     { indexes: ["example.com"], blobs: ["clk", "/blog/post-1", "main:nth-child(2)>a:nth-child(1)"], doubles: [2, 0, 1] },
-    { indexes: ["example.com"], blobs: ["err", "/blog/post-1", "TypeError", "/app.js"], doubles: [10, 4, 1] },
+    { indexes: ["example.com"], blobs: ["err", "/blog/post-1", "TypeError", "/app.js", ""], doubles: [10, 4, 1] },
     { indexes: ["example.com"], blobs: ["out", "/blog/post-1", "out", "github.com"], doubles: [1] },
     { indexes: ["example.com"], blobs: ["out", "/blog/post-1", "dl", "pdf"], doubles: [2] },
   ]);
@@ -440,4 +440,24 @@ test("previous maxima use the same ranges and steps, and cannot exceed the curre
   }
   assert.deepEqual(await run({ ...b, f: 1 }), []);
   assert.deepEqual(await run({ ...b, extra: 1 }), []);
+});
+
+test("version: an error row keeps the collector's own id or older, and never a value from the browser", async () => {
+  const id = "6f1c2a9e-0b7d-4c1e-9a55-2d3e4f5a6b7c", other = "11111111-2222-3333-4444-555555555555";
+  const version = async (ver, metadata) => {
+    const e = { ...env(), CF_VERSION_METADATA: metadata };
+    await collect(post({ ...base(), ...(ver !== undefined && { ver }) }), e, { country: "US" });
+    assert.ok(e.rows.filter((r) => r.blobs[0] != "err").every((r) => !JSON.stringify(r).includes(id) && !r.blobs.includes("older")));
+    return e.rows.find((r) => r.blobs[0] == "err")?.blobs[4];
+  };
+  assert.equal(await version(id, { id }), id);
+  for (const ver of [other, "", "__V__", "visitor-7731", undefined]) assert.equal(await version(ver, { id }), "older", String(ver));
+  for (const metadata of [undefined, {}, { id: "" }, { id: 'x"y' }, { id: { a: 1 } }, { id: 123 }]) assert.equal(await version(other, metadata), "", JSON.stringify(metadata));
+  for (const ver of [1, null, "a".repeat(65), [id]]) assert.equal(await version(ver, { id }), undefined, JSON.stringify(ver));
+});
+
+test("version: the served tracker holds the Worker's id, or nothing without the binding", async () => {
+  const get = async (metadata) => (await handle(withCf(new Request("https://example.com/api/t.js")), { ...env(), CF_VERSION_METADATA: metadata })).text();
+  assert.ok((await get({ id: "6f1c2a9e-0b7d-4c1e-9a55-2d3e4f5a6b7c" })).includes('"6f1c2a9e-0b7d-4c1e-9a55-2d3e4f5a6b7c"'));
+  for (const metadata of [undefined, { id: '"+alert(1)+"' }]) assert.doesNotMatch(await get(metadata), /__V__|alert/);
 });

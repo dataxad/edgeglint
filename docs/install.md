@@ -3,6 +3,10 @@
 Run `npm run build` first. Copy the `src/` directory, with its build output, into the project as `edgeglint/`.
 Add the bindings and variables from `wrangler.jsonc` to the host project's configuration.
 
+To show the site version on browser errors, also add `"version_metadata": { "binding": "CF_VERSION_METADATA" }`.
+Add it only when the Worker that serves the site runs edgeglint. A standalone collector would report its own version, not the site's.
+Pages has no equivalent that this project found; the version stays empty there.
+
 Follow the shared setup, secret and verification steps in [AGENTS.md](../AGENTS.md).
 
 ## Worker

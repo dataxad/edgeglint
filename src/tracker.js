@@ -79,7 +79,7 @@ import { normPath, regDomain, ERRS, DL, TAGS } from "./rules.js";
     const w = W.innerWidth, V = Object.values, c = V(clk);
     const dw = Math.min(86400, Math.round(ms / 5e3) * 5), cur = [sc, lcp, cls];
     if (!f && !qb && !dw && !c.length && !n(err) && !n(out) && cur.every((x, i) => x == prev[i])) return;
-    const body = JSON.stringify({ v: 1, f, qb, prev, p, r, d: w < 600 ? "s" : w < 1024 ? "m" : "l", sc, dw, lcp, cls, clk: c, err: V(err), out: V(out) });
+    const body = JSON.stringify({ v: 1, ver: n(err) ? "__V__" : undefined, f, qb, prev, p, r, d: w < 600 ? "s" : w < 1024 ? "m" : "l", sc, dw, lcp, cls, clk: c, err: V(err), out: V(out) });
     prev = cur; ms -= dw * 1e3; f = 0; clk = {}; err = {}; out = {};
     const url = L.origin + "/api/t";
     if (!N.sendBeacon?.(url, body)) fetch(url, { method: "POST", body, keepalive: true, credentials: "omit" });

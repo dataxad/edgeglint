@@ -1,6 +1,6 @@
 # Join to Cloudflare
 
-Date: 2026-12-24. Type: system. Status: PROPOSED, not built (#60). No code before the design is accepted.
+Date: 2026-12-24. Type: system. Status: accepted, in progress (#60). Steps 1 to 3 are built; step 4 is not.
 
 Design: [[one-page/cloudflare-join]]. Current behaviour: [[privacy-solution]], `docs/data-flow.md`.
 
@@ -25,12 +25,14 @@ A day, not an hour: a beacon is sent when the visitor leaves, which can be long 
 Which HTTP paths appear. Each path goes through `normPath` first.
 
 - A path in `ROUTES` appears with its 4xx and 5xx counts, beside its browser numbers.
-- A path outside `ROUTES`, such as `/api/contact`, appears only when it returned a 5xx. It has no browser numbers.
+- A path outside `ROUTES`, such as `/api/contact`, appears only when it returned a 5xx. It has no browser numbers, and its 4xx shows as unknown (`-`), not 0.
 - All other paths are dropped, not merged into `/other`. HTTP analytics includes scanner requests and assets, and one `/other` row would hide the real failures.
 
 `ROUTES` does not change and stays the list of public pages. The limit of this rule: a 4xx on an API route, such as a wrong 429, does not show here.
 
-The binding covers the whole account. The query must filter on the site's host with and without `www.`, because the request host is raw and the stored site has no `www.`. The dashboard must also check the requested site against `SITES` before it runs this query; today it does not check.
+The binding covers the whole account. The query must filter on the site's host with and without `www.`, because the request host is raw and the stored site has no `www.`. The dashboard checks the requested site against `SITES` before it runs this query. Without `SITES`, it accepts only the host of the request.
+
+The dashboard sums the days of the selected range for each path; the detail of a path gives the days with failures and the versions. The queries read 4xx and 5xx separately, and filter 4xx paths before their 1000-row limit. HTTP data goes back at most 31 days. A day without HTTP data is unknown, not 0. Without `ROUTES` there are no server numbers.
 
 The columns count different things and must not be divided by each other: HTTP requests include bots and clients without JavaScript; measured pages exclude refused countries, GPC, DNT and opt-out.
 
@@ -73,7 +75,7 @@ The `CF_VERSION_METADATA` binding turns this on. Add it only where the site's ow
 
 ## Build order
 
-1. Probe: extend the dashboard's SQL probe to read `events.httpRequests` by host, path and status. Pass: rows for a static page and for an API route. Unknown today: the path column's name, its availability on each plan, and how far back the SQL API reads. Cloudflare states at least 31 days for the same data in [GraphQL](https://developers.cloudflare.com/analytics/graphql-api/limits/); the dashboard also offers 90. A period that the source does not hold must show as unavailable, not as 0.
+1. Probe: extend the dashboard's SQL probe to read `events.httpRequests` by host, path and status. Pass: rows for a static page and for an API route. Passed on 2026-12-24 on dataxad.com: the column is `clientRequestPath`. Path, day and status over 7 days filled the 1000-row limit, so step 3 must filter paths in SQL before the limit. Unknown: other plans and how far back the SQL API reads. Cloudflare states at least 31 days for the same data in [GraphQL](https://developers.cloudflare.com/analytics/graphql-api/limits/); the dashboard also offers 90. A period that the source does not hold must show as unavailable, not as 0.
 2. Version on browser errors.
 3. The joined table, only if 1 passes. If 1 fails, stop and decide again.
 4. Drop the fields, last, after Web Analytics is confirmed on for each site and its notice is published.

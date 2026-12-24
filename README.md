@@ -160,7 +160,10 @@ The form sends the key in a POST body to `/api/t/dash/login`. The Worker sets an
 Without `DASH_KEY`, dashboard routes send 404. An incorrect key gives no data.
 
 Scripts can send `Authorization: Bearer <DASH_KEY>` to `/api/t/dash/data?site=example.com&days=7&kind=pv`.
-The permitted day values are `1`, `7`, `30` and `90`; types are `pv`, `clk`, `err`, `out`, `cwv` and `sites`.
+The permitted day values are `1`, `7`, `30` and `90`; types are `pv`, `clk`, `err`, `out`, `cwv`, `join` and `sites`.
+
+The table "Browser and server by path" (`join`) puts browser errors next to Cloudflare's 4xx and 5xx counts for the same path and day.
+A path outside `ROUTES` appears only with a 5xx. A `-` means unknown, not 0. Server counts are sampled, include bots and go back at most 31 days.
 
 `DASH_DEMO=1` uses generic fixture data without a binding. The footer shows the build version and Git SHA.
 With owner authentication, `/api/t/dash/data?kind=diag` runs 22 SQL queries in sequence and reports each result without a cache.
@@ -208,7 +211,7 @@ Analytics Engine keeps data for three months. The free allowance is 100,000 writ
 The research snapshot gives "Currently, you will not be billed"; check the [pricing](https://developers.cloudflare.com/analytics/analytics-engine/pricing/) before deployment.
 
 A flush writes 1 to 172 data points. Subsequent flushes can write more rows for one pageview.
-A dashboard load uses 15 queries; health uses one. Answers use a 60 s cache. Each beacon is at most 16 KB.
+A dashboard load uses 20 queries, or 17 without `ROUTES`; health uses one. Answers use a 60 s cache. Each beacon is at most 16 KB.
 See [Analytics Engine limits](https://developers.cloudflare.com/analytics/analytics-engine/limits/) for platform limits.
 
 ## Known limits

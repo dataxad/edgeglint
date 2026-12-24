@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { handle } from "../src/collect.js";
-import { QUERIES, build, sql, same, CLIENT } from "../src/dashboard.js";
+import { QUERIES, build, joinQueries, merge, sql, same, CLIENT } from "../src/dashboard.js";
 import VERSION from "../src/version.js";
 import DEMO from "../src/demo.js";
-import { normPath, siteOf, probeKey } from "../src/rules.js";
+import { normPath, siteOf, probeKey, routeMatch } from "../src/rules.js";
 
 const KEY = "s3cret-key";
 const get = (path, headers = {}, env = { DASH_KEY: KEY, DASH_DEMO: "1" }) => handle(new Request("https://www.example.com" + path, { headers }), env);
@@ -211,6 +211,7 @@ test("weights: the SQL API weights count, sum and avg", () => {
   const text = (kind) => build({}, kind, "s", "t").map(([, , q]) => q.query).join("\n");
   assert.ok(text("clk").includes("sum(double1) AS clicks"));
   assert.ok(text("err").includes("sum(double3) AS n"));
+  assert.ok(text("err").includes("blob5 AS version") && text("err").includes("GROUP BY blob3, blob4, double1, blob5 "));
   for (const d of ["double5", "double6"]) {
     assert.ok(text("cwv").includes(` AND (double1 + double8) != 0 AND ${d} >= 0`));
     assert.ok(text("cwv").includes(`sum((double1 + double8) * ${d}) / sum((double1 + double8)) AS avg, sum((double1 + double8)) AS n`));
@@ -542,7 +543,7 @@ test("compact charts keep exact values available on focus", async () => {
 });
 
 test("zero rows: the client shows - for a null average and does not multiply null", async () => {
-  const empty = { ...DEMO, pv: { ...DEMO.pv, totals: { pageviews: 0, visits: 0, quick_exits: 0, avg_scroll: null, dwell: 0, avg_dwell: null } }, cwv: { lcp: { avg: null, n: 0 }, cls: { avg: null, n: 0 } }, clk: { rows: [] }, err: { rows: [] }, out: { rows: [] } };
+  const empty = { ...DEMO, pv: { ...DEMO.pv, totals: { pageviews: 0, visits: 0, quick_exits: 0, avg_scroll: null, dwell: 0, avg_dwell: null } }, cwv: { lcp: { avg: null, n: 0 }, cls: { avg: null, n: 0 } }, clk: { rows: [] }, err: { rows: [] }, out: { rows: [] }, join: { rows: [], reason: null, since: null, cut: false } };
   const dom = await run(empty);
   assert.deepEqual(dom.all.filter((e) => e.tag == "strong").map((e) => e.textContent), ["0", "0", "0", "-", "-"]);
   assert.ok(texts(dom).includes("No measurements yet"));
@@ -604,4 +605,97 @@ test("maxima queries add signed corrections while pageviews keep the first-flush
   assert.match(queries.totals, /sum\(\(double1 \+ double8\) \* double2\) \/ sum\(double1\) AS avg_scroll/);
   assert.match(queries.scroll, /sum\(\(double1 \+ double8\)\) AS n/);
   assert.doesNotMatch(queries.scroll, /double1 = 1/);
+});
+
+const NOW = Date.parse("2026-12-24T10:00:00Z");
+const at = (d) => `2026-12-${d} 00:00:00`;
+
+test("join: the HTTP queries keep the site's hosts, separate 4xx from 5xx, and filter 4xx paths before the row limit", () => {
+  const q = joinQueries({}, "example.com", 7, "/, /pricing,/blog/*,/item/:x", NOW);
+  assert.deepEqual(Object.keys(q), ["pages", "errors", "held", "s4", "s5"]);
+  for (const k of ["held", "s4", "s5"]) {
+    assert.match(q[k].query, /FROM events\.httpRequests WHERE timestamp >= \$start AND clientRequestHttpHost IN \(\$site, \$www\)/, k);
+    assert.deepEqual([q[k].params.site, q[k].params.www, q[k].params.start], ["example.com", "www.example.com", "2026-12-17T10:00:00.000Z"], k);
+    assert.doesNotMatch(q[k].query, /pricing|blog|example\.com|accountTag|zoneTag|FORMAT/, k);
+  }
+  assert.ok(q.s4.query.includes("AND edgeResponseStatus >= 400 AND edgeResponseStatus < 500 AND (clientRequestPath IN ($r0, $r1, $r2) OR clientRequestPath LIKE $r3 OR clientRequestPath LIKE $r4) GROUP BY"));
+  assert.deepEqual(["r0", "r1", "r2", "r3", "r4"].map((k) => q.s4.params[k]), ["/", "/pricing", "/pricing/", "/blog/%", "/item/%"]);
+  assert.ok(q.s5.query.includes("AND edgeResponseStatus >= 500 GROUP BY"));
+  for (const [k, { query, params }] of Object.entries(q)) {
+    assert.deepEqual([...new Set([...query.matchAll(/\$(\w+)/g)].map(([, n]) => n))].sort(), Object.keys(params).sort(), k);
+    if (query.includes("ORDER BY")) assert.match(query, / AS n .* ORDER BY n DESC LIMIT 1000$/, k);
+  }
+  assert.deepEqual(joinQueries({}, "example.com", 7, ["/blog/*"], NOW).s4.params.r0, "/blog/%");
+  const mid = joinQueries({}, "example.com", 7, "/item/:x/edit", NOW).s4.params;
+  assert.deepEqual([mid.r0, mid.r1], ["/item/%/edit", "/item/%/edit/"]);
+  for (const none of [undefined, "", " , ", []]) assert.deepEqual(Object.keys(joinQueries({}, "example.com", 7, none, NOW)), ["pages", "errors"]);
+});
+
+test("join: 90 days reads at most 31 days of HTTP data, from the start of a UTC day", () => {
+  const q = joinQueries({}, "example.com", 90, "/", NOW);
+  assert.equal(q.pages.params.start, "2026-09-25T10:00:00.000Z");
+  for (const k of ["held", "s4", "s5"]) assert.equal(q[k].params.start, "2026-11-24T00:00:00.000Z", k);
+});
+
+test("join: rows merge by normalized path and day; unknown stays null and is never 0", () => {
+  const out = merge({
+    pages: [{ k: at(22), path: "/signup", n: 40, dwell: 600 }, { k: at(23), path: "/signup", n: 20, dwell: 300 }, { k: at(23), path: "/other", n: 5, dwell: 5 }, { k: at(23), path: "/edgeglint-probe/0123456789ab", n: 1, dwell: 0 }],
+    errors: [{ k: at(23), path: "/signup", version: "v-2", n: 30 }, { k: at(23), path: "/signup", version: "older", n: 1 }, { k: at(23), path: "/signup", version: "", n: 2 }],
+    held: [{ k: at(23), n: 900 }],
+    s4: [{ k: at(23), path: "/signup/", n: 2 }, { k: at(23), path: "/signup", n: 1 }, { k: at(23), path: "/wp-login.php", n: 500 }],
+    s5: [{ k: at(23), path: "/api/contact", n: 18 }, { k: at(23), path: "/u/123456789", n: 1 }],
+  }, routeMatch("/signup"));
+  const row = (p) => out.find((r) => r.path == p);
+  assert.deepEqual(out.map((r) => r.path), ["/signup", "/api/contact", "/u/:x", "/other"]);
+  assert.deepEqual(row("/signup"), { path: "/signup", pages: 60, dwell: 900, errors: 33, s4: 3, s5: 0, days: [{ day: "2026-12-23", pages: 20, dwell: 300, errors: 33, versions: ["v-2", "older"], s4: 3, s5: 0 }] });
+  assert.deepEqual([row("/api/contact").pages, row("/api/contact").errors, row("/api/contact").s4, row("/api/contact").s5], [null, null, null, 18]);
+  assert.deepEqual([row("/other").pages, row("/other").s4, row("/other").s5], [5, null, null]);
+  const other = { pages: [], errors: [], held: [{ k: at(23), n: 1 }], s5: [{ k: at(23), path: "/other", n: 4 }] };
+  assert.deepEqual(merge(other, routeMatch("/*")), []);
+  assert.deepEqual(merge({ ...other, pages: [{ k: at(23), path: "/other", n: 1, dwell: 0 }] }, routeMatch("/*")).map((r) => [r.s4, r.s5]), [[null, null]]);
+  assert.deepEqual(merge({ pages: [{ k: at(22), path: "/", n: 1, dwell: 0 }], errors: [] }, null).map((r) => [r.errors, r.s4, r.s5]), [[0, null, null]]);
+});
+
+test("join: the data route checks the site before it reads HTTP data, and keeps browser rows when that read fails", async () => {
+  const ask = async (q, extra, http = async () => ({ data: [{ k: at(23), path: "/", n: 1 }] })) => {
+    const calls = [];
+    const ANALYTICS_SQL = { query: async (x) => (calls.push(x), x.query.includes("httpRequests") ? http(x) : { data: x.query.includes("sum(double4)") ? [{ k: at(23), path: "/", n: 3, dwell: 9 }] : [] }) };
+    const res = await get("/api/t/dash/data?kind=join" + q, bearer, { DASH_KEY: KEY, ANALYTICS_SQL, ROUTES: "/", SITES: "example.com", ...extra });
+    assert.equal(res.status, 200);
+    return { body: await res.json(), http: calls.filter((x) => x.query.includes("httpRequests")) };
+  };
+  let r = await ask("", {});
+  assert.equal(r.http.length, 3);
+  assert.deepEqual([r.body.reason, r.body.since, r.body.cut, r.body.rows[0].pages, r.body.rows[0].s5], [null, "2026-12-23", false, 3, 1]);
+  r = await ask("&site=WWW.example.com", {});
+  assert.equal(r.http.length, 3);
+  for (const [q, extra] of [["&site=other.example", {}], ["&site=other.example", { SITES: undefined }], ["&site=%25", { SITES: undefined }], ["", { ROUTES: "" }]]) {
+    r = await ask(q, extra);
+    assert.equal(r.http.length, 0, q);
+    assert.ok(r.body.reason, q);
+    assert.deepEqual([r.body.rows[0].pages, r.body.rows[0].s4, r.body.rows[0].s5], [3, null, null], q);
+  }
+  for (const http of [async () => { throw new Error("private detail"); }, async () => ({ data: [] })]) {
+    r = await ask("", {}, http);
+    assert.ok(r.body.reason && !r.body.reason.includes("private"));
+    assert.deepEqual([r.body.rows[0].pages, r.body.rows[0].s5], [3, null]);
+  }
+  r = await ask("", {}, async () => ({ data: Array.from({ length: 1000 }, () => ({ k: at(23), path: "/", n: 1 })) }));
+  assert.equal(r.body.cut, true);
+  assert.equal((await get("/api/t/dash/data?kind=join", {}, { DASH_KEY: KEY })).status, 404);
+});
+
+test("join: the client shows - for unknown and names the reason; a failed join keeps the page", async () => {
+  let dom = await run(DEMO);
+  const rows = dom.all.filter((e) => e.tag == "tr").map((e) => e.children.map((c) => c.textContent || c.children[0]?.children[0]?.textContent));
+  assert.deepEqual(rows[2], ["/api/contact", "-", "-", "-", "-", "18"]);
+  assert.ok(texts(dom).some((t) => t.includes("31 browser errors (version 6f1c2a9e")));
+  assert.ok(texts(dom).includes("TypeError /app.js:120: 44, version 6f1c2a9e-0b7d-4c1e-9a55-2d3e4f5a6b7c") && texts(dom).includes("Error ext:0: 9"));
+  dom = await run({ ...DEMO, join: { ...DEMO.join, reason: "ROUTES is not set." } });
+  assert.ok(texts(dom).includes("No server numbers: ROUTES is not set."));
+  const fetch = async (u) => (u.includes("kind=join") ? { ok: false, status: 503 } : { ok: true, json: async () => DEMO[new URL(u, "https://x.test").searchParams.get("kind")] });
+  const failed = fakeDom(DEMO, fetch), g = failed.globals;
+  new Function(...Object.keys(g), CLIENT)(...Object.values(g));
+  for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
+  assert.ok(texts(failed).includes("Cannot load this table.") && visibleTexts(failed).includes("4,210"));
 });

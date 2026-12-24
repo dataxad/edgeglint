@@ -273,6 +273,19 @@ test("A1 and A3: the path is normalized, and the error class, script, line and c
   assert.ok(valid(b), JSON.stringify(b));
 });
 
+test("the version goes only with errors", () => {
+  assert.equal(DIST.split('"__V__"').length, 2);
+  const t = tracker();
+  t.hide();
+  t.show();
+  t.on.error({ error: { name: "TypeError" }, filename: "https://example.com/app.js", lineno: 1, colno: 1 });
+  t.hide();
+  const [first, second] = t.beacons();
+  assert.equal(Object.hasOwn(first, "ver"), false);
+  assert.equal(second.ver, "__V__");
+  assert.ok(valid(first) && valid(second));
+});
+
 test("A1: a reset link with an email and a letter-only token sends and writes no token", async () => {
   const t = tracker({ pathname: "/reset/alice@example.com/SecretToken" });
   t.hide();

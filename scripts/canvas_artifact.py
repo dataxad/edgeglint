@@ -43,9 +43,14 @@ SHEETS = {
                          "Privacy solution one-page design: what the tracker reads and never reads, the script gate, the seven "
                          "collect gates where a beacon dies, the row that is written, the levels and the bot-defence layer. "
                          "Source docs/one-page/privacy-solution.svg."),
+    "cloudflare-join": ("CloudflareJoin.dc.html", "Cloudflare join (proposed)",
+                        "Proposed Cloudflare join one-page design: what edgeglint keeps, what Cloudflare HTTP analytics adds, what "
+                        "Web Analytics takes over, the table merged by path and day, the version on browser errors and the build "
+                        "order. Source docs/one-page/cloudflare-join.svg."),
 }
 BOARD_TITLES = {
     "privacy-solution": "Privacy solution: a beacon dies at the first gate it fails",
+    "cloudflare-join": "Proposed: edgeglint sees the browser, Cloudflare the request",
 }
 INDEX = "canvas.json"
 GAP_X, GAP_Y, COLUMNS = 80, 120, 2

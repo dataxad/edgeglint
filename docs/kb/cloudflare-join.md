@@ -32,7 +32,7 @@ Which HTTP paths appear. Each path goes through `normPath` first.
 
 The binding covers the whole account. The query must filter on the site's host with and without `www.`, because the request host is raw and the stored site has no `www.`. The dashboard checks the requested site against `SITES` before it runs this query. Without `SITES`, it accepts only the host of the request.
 
-The dashboard sums the days of the selected range for each path; the detail of a path gives the days with failures and the versions. The queries read 4xx and 5xx separately, and filter 4xx paths before their 1000-row limit. HTTP data goes back at most 31 days. A day without HTTP data is unknown, not 0. Without `ROUTES` there are no server numbers.
+The dashboard sums the days of the selected range for each path; the detail of a path gives the days with failures and the versions. The queries read 4xx and 5xx separately, and filter 4xx paths before their 1000-row limit. HTTP data goes back at most 31 days. A day without HTTP data is unknown, not 0. Without `ROUTES` there are no server numbers. The 4xx query holds each page route as a parameter and skips script routes, which never match a page path, so a very long route list can make it fail; the 5xx numbers then stay, and the table gives the error.
 
 The columns count different things and must not be divided by each other: HTTP requests include bots and clients without JavaScript; measured pages exclude refused countries, GPC, DNT and opt-out.
 

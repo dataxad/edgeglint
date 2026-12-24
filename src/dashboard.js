@@ -1,6 +1,6 @@
 import VERSION from "./version.js";
 import DEMO from "./demo.js";
-import { siteOf, siteAllowed, hostOk, routeMatch, normPath, isProbe, probeKey, readBody, PROBE } from "./rules.js";
+import { siteOf, siteAllowed, hostOk, routeMatch, normPath, pathOk, isProbe, probeKey, readBody, PROBE } from "./rules.js";
 
 export const sql = (env, { kind, site, start, select, where = "", tail = "", params = {} }) => ({
   query: `SELECT ${select} FROM events.analyticsEngine."${env.DATASET || "edgeglint"}" WHERE timestamp >= $start${kind ? " AND blob1 = $kind" : ""}${site ? " AND index1 = $site" : ""}${where} ${tail}`.trim(),
@@ -45,6 +45,7 @@ export const joinQueries = (env, site, days, routes, now = Date.now()) => {
   if (!list.length) return out;
   const params = { start: days > HTTP_DAYS ? new Date(Math.floor(now / 864e5 - HTTP_DAYS + 1) * 864e5).toISOString() : start, site, www: "www." + site }, exact = [], like = [];
   for (const r of new Set(list)) {
+    if (!r.endsWith("/*") && !pathOk(r)) continue;
     const p = r.replace(/\*$/, "%").replace(/:(x|long)(?=\/|$)/g, "%");
     for (const v of p.endsWith("%") || p == "/" ? [p] : [p, p + "/"]) {
       const name = "r" + (exact.length + like.length);
@@ -56,10 +57,10 @@ export const joinQueries = (env, site, days, routes, now = Date.now()) => {
   const paths = [exact.length && `clientRequestPath IN (${exact.join(", ")})`, ...like.map((p) => `clientRequestPath LIKE ${p}`)].filter(Boolean).join(" OR ");
   const status = (where, extra) => ({ query: `SELECT ${DAY} AS k, clientRequestPath AS path, ${N} AS n ${from} AND ${where} GROUP BY ${DAY}, clientRequestPath ORDER BY n DESC LIMIT ${JOIN_LIMIT}`, params: extra });
   const hosts = { start: params.start, site, www: params.www };
-  return { ...out, held: { query: `SELECT ${DAY} AS k, ${N} AS n ${from} GROUP BY ${DAY}`, params: hosts }, s4: status(`edgeResponseStatus >= 400 AND edgeResponseStatus < 500 AND (${paths})`, params), s5: status("edgeResponseStatus >= 500", hosts) };
+  return { ...out, held: { query: `SELECT ${DAY} AS k, ${N} AS n ${from} GROUP BY ${DAY}`, params: hosts }, ...(paths && { s4: status(`edgeResponseStatus >= 400 AND edgeResponseStatus < 500 AND (${paths})`, params) }), s5: status("edgeResponseStatus >= 500", hosts) };
 };
 
-export const merge = ({ pages, errors, held, s4 = [], s5 = [] }, ok) => {
+export const merge = ({ pages, errors, held, s4, s5 = [] }, ok) => {
   const table = new Map(), day = (r) => String(r.k).slice(0, 10), num = (x) => Number(x) || 0;
   const cell = (path, r) => {
     if (!table.has(path)) table.set(path, new Map());
@@ -69,7 +70,7 @@ export const merge = ({ pages, errors, held, s4 = [], s5 = [] }, ok) => {
   };
   for (const r of pages) if (!r.path.startsWith(PROBE)) { const c = cell(r.path, r); c.pages += num(r.n); c.dwell += num(r.dwell); }
   for (const r of errors) if (!r.path.startsWith(PROBE)) { const c = cell(r.path, r); c.errors += num(r.n); if (r.version) c.versions.push(r.version); }
-  for (const r of s4) { const p = normPath(r.path); if (ok(p)) cell(p, r).s4 += num(r.n); }
+  for (const r of s4 || []) { const p = normPath(r.path); if (p != "/other" && ok(p)) cell(p, r).s4 += num(r.n); }
   for (const r of s5) { const p = normPath(r.path); if (p != "/other") cell(p, r).s5 += num(r.n); }
   const has = new Set((held || []).filter((r) => num(r.n)).map(day));
   const total = (days, k) => { const v = days.map((d) => d[k]).filter((x) => x != null); return v.length ? v.reduce((a, b) => a + b, 0) : null; };
@@ -77,7 +78,7 @@ export const merge = ({ pages, errors, held, s4 = [], s5 = [] }, ok) => {
     const page = path == "/other" || !ok || ok(path) || [...m.values()].some((d) => d.pages || d.errors);
     const days = [...m.values()].sort((a, b) => (a.day < b.day ? 1 : -1)).map((d) => ({
       ...d, ...(!page && { pages: null, dwell: null, errors: null }),
-      s4: has.has(d.day) && path != "/other" && ok?.(path) ? d.s4 : null, s5: has.has(d.day) && path != "/other" ? d.s5 : null,
+      s4: s4 && has.has(d.day) && path != "/other" && ok?.(path) ? d.s4 : null, s5: has.has(d.day) && path != "/other" ? d.s5 : null,
     }));
     return { path, ...Object.fromEntries(["pages", "dwell", "errors", "s4", "s5"].map((k) => [k, total(days, k)])), days: days.filter((d) => d.errors || d.s4 || d.s5) };
   });
@@ -89,14 +90,13 @@ const join = async (env, site, days, routes, self) => {
   const { pages, errors, ...http } = joinQueries(env, site, days, allowed ? routes : null), ok = routeMatch(routes);
   const all = async (qs) => Object.fromEntries(await Promise.all(Object.entries(qs).map(async ([k, q]) => [k, await rows(env, q)])));
   const server = async () => {
-    if (!allowed) return { reason: "This site is not in SITES." };
-    if (!http.held) return { reason: "ROUTES is not set." };
-    try {
-      const got = await all(http);
-      return got.held.length ? got : { reason: "Cloudflare returned no request data for this site." };
-    } catch {
-      return { reason: "The Cloudflare query failed." };
-    }
+    if (!allowed) return { reason: "No server numbers: SITES does not allow this site, or SITES is not set." };
+    if (!http.held) return { reason: "No server numbers: ROUTES is not set." };
+    const { s4, ...rest } = http, why = (e) => String(e?.message ?? e ?? "").slice(0, 300);
+    const [main, client] = await Promise.allSettled([all(rest), s4 ? all({ s4 }) : {}]);
+    if (main.status == "rejected") return { reason: "No server numbers: the Cloudflare query failed. " + why(main.reason) };
+    if (!main.value.held.length) return { reason: "No server numbers: Cloudflare returned no request data for this site." };
+    return client.status == "rejected" ? { ...main.value, reason: "No 4xx numbers: the Cloudflare query failed. " + why(client.reason) } : { ...main.value, ...client.value };
   };
   const [browser, { reason = null, ...cloud }] = await Promise.all([all({ pages, errors }), server()]);
   const since = (cloud.held || []).map((r) => String(r.k).slice(0, 10)).sort()[0] ?? null;
@@ -348,7 +348,7 @@ export const CLIENT = `(() => {
   };
   const joined = (parent, j) => {
     if (!j) return $("p", parent, "Cannot load this table.", "empty");
-    if (j.reason) $("p", parent, "No server numbers: " + j.reason, "empty");
+    if (j.reason) $("p", parent, j.reason, "empty");
     if (!j.rows.length) return $("p", parent, "No reports in this range.", "empty");
     const table = $("table", parent, null, "joined"), head = $("tr", $("thead", table)), body = $("tbody", table);
     for (const h of ["Path", "Measured pages", "Reading time", "Browser errors", "4xx", "5xx"]) $("th", head, h).scope = "col";

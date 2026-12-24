@@ -628,6 +628,10 @@ test("join: the HTTP queries keep the site's hosts, separate 4xx from 5xx, and f
   assert.deepEqual(joinQueries({}, "example.com", 7, ["/blog/*"], NOW).s4.params.r0, "/blog/%");
   const mid = joinQueries({}, "example.com", 7, "/item/:x/edit", NOW).s4.params;
   assert.deepEqual([mid.r0, mid.r1], ["/item/%/edit", "/item/%/edit/"]);
+  const scripts = joinQueries({}, "example.com", 7, "/a/:x/:x.js,/app.js,/pricing", NOW).s4;
+  assert.deepEqual(Object.keys(scripts.params), ["start", "site", "www", "r0", "r1"]);
+  assert.deepEqual([scripts.params.r0, scripts.params.r1], ["/pricing", "/pricing/"]);
+  assert.deepEqual(Object.keys(joinQueries({}, "example.com", 7, "/app.js", NOW)), ["pages", "errors", "held", "s5"]);
   for (const none of [undefined, "", " , ", []]) assert.deepEqual(Object.keys(joinQueries({}, "example.com", 7, none, NOW)), ["pages", "errors"]);
 });
 
@@ -650,7 +654,7 @@ test("join: rows merge by normalized path and day; unknown stays null and is nev
   assert.deepEqual(row("/signup"), { path: "/signup", pages: 60, dwell: 900, errors: 33, s4: 3, s5: 0, days: [{ day: "2026-12-23", pages: 20, dwell: 300, errors: 33, versions: ["v-2", "older"], s4: 3, s5: 0 }] });
   assert.deepEqual([row("/api/contact").pages, row("/api/contact").errors, row("/api/contact").s4, row("/api/contact").s5], [null, null, null, 18]);
   assert.deepEqual([row("/other").pages, row("/other").s4, row("/other").s5], [5, null, null]);
-  const other = { pages: [], errors: [], held: [{ k: at(23), n: 1 }], s5: [{ k: at(23), path: "/other", n: 4 }] };
+  const other = { pages: [], errors: [], held: [{ k: at(23), n: 1 }], s4: [{ k: at(23), path: "/other", n: 2 }], s5: [{ k: at(23), path: "/other", n: 4 }] };
   assert.deepEqual(merge(other, routeMatch("/*")), []);
   assert.deepEqual(merge({ ...other, pages: [{ k: at(23), path: "/other", n: 1, dwell: 0 }] }, routeMatch("/*")).map((r) => [r.s4, r.s5]), [[null, null]]);
   assert.deepEqual(merge({ pages: [{ k: at(22), path: "/", n: 1, dwell: 0 }], errors: [] }, null).map((r) => [r.errors, r.s4, r.s5]), [[0, null, null]]);
@@ -675,11 +679,14 @@ test("join: the data route checks the site before it reads HTTP data, and keeps 
     assert.ok(r.body.reason, q);
     assert.deepEqual([r.body.rows[0].pages, r.body.rows[0].s4, r.body.rows[0].s5], [3, null, null], q);
   }
-  for (const http of [async () => { throw new Error("private detail"); }, async () => ({ data: [] })]) {
+  for (const http of [async () => { throw new Error("x".repeat(400)); }, async () => ({ data: [] })]) {
     r = await ask("", {}, http);
-    assert.ok(r.body.reason && !r.body.reason.includes("private"));
+    assert.match(r.body.reason, /^No server numbers: (the Cloudflare query failed\. x{300}|Cloudflare returned no request data for this site\.)$/);
     assert.deepEqual([r.body.rows[0].pages, r.body.rows[0].s5], [3, null]);
   }
+  r = await ask("", {}, async (x) => { if (x.query.includes("< 500")) throw new Error("too many parameters"); return { data: [{ k: at(23), path: "/", n: 1 }] }; });
+  assert.equal(r.body.reason, "No 4xx numbers: the Cloudflare query failed. too many parameters");
+  assert.deepEqual([r.body.rows[0].s4, r.body.rows[0].s5, r.body.since], [null, 1, "2026-12-23"]);
   r = await ask("", {}, async () => ({ data: Array.from({ length: 1000 }, () => ({ k: at(23), path: "/", n: 1 })) }));
   assert.equal(r.body.cut, true);
   assert.equal((await get("/api/t/dash/data?kind=join", {}, { DASH_KEY: KEY })).status, 404);
@@ -691,7 +698,7 @@ test("join: the client shows - for unknown and names the reason; a failed join k
   assert.deepEqual(rows[2], ["/api/contact", "-", "-", "-", "-", "18"]);
   assert.ok(texts(dom).some((t) => t.includes("31 browser errors (version 6f1c2a9e")));
   assert.ok(texts(dom).includes("TypeError /app.js:120: 44, version 6f1c2a9e-0b7d-4c1e-9a55-2d3e4f5a6b7c") && texts(dom).includes("Error ext:0: 9"));
-  dom = await run({ ...DEMO, join: { ...DEMO.join, reason: "ROUTES is not set." } });
+  dom = await run({ ...DEMO, join: { ...DEMO.join, reason: "No server numbers: ROUTES is not set." } });
   assert.ok(texts(dom).includes("No server numbers: ROUTES is not set."));
   const fetch = async (u) => (u.includes("kind=join") ? { ok: false, status: 503 } : { ok: true, json: async () => DEMO[new URL(u, "https://x.test").searchParams.get("kind")] });
   const failed = fakeDom(DEMO, fetch), g = failed.globals;

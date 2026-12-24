@@ -35,7 +35,6 @@ export const build = (env, kind, site, start) =>
   Object.entries(QUERIES[kind]).map(([name, q]) => [name, q.one, sql(env, { ...q, kind: kind == "clk" || kind == "err" || kind == "out" ? kind : "pv", site: q.site === false ? null : site, start })]);
 
 const DAY = "toStartOfInterval(timestamp, INTERVAL '1' DAY)", JOIN_LIMIT = 1000;
-// https://developers.cloudflare.com/analytics/graphql-api/limits/ gives at least 31 days for this data; the SQL API gives no number.
 const HTTP_DAYS = 31;
 export const joinQueries = (env, site, days, routes, now = Date.now()) => {
   const start = new Date(now - days * 864e5).toISOString();
@@ -53,7 +52,7 @@ export const joinQueries = (env, site, days, routes, now = Date.now()) => {
       (p.includes("%") ? like : exact).push("$" + name);
     }
   }
-  const from = "FROM events.httpRequests WHERE timestamp >= $start AND clientRequestHttpHost IN ($site, $www)";
+  const from = "FROM events.httpRequests WHERE timestamp >= $start AND requestSource = 'eyeball' AND clientRequestHttpHost IN ($site, $www)";
   const paths = [exact.length && `clientRequestPath IN (${exact.join(", ")})`, ...like.map((p) => `clientRequestPath LIKE ${p}`)].filter(Boolean).join(" OR ");
   const status = (where, extra) => ({ query: `SELECT ${DAY} AS k, clientRequestPath AS path, ${N} AS n ${from} AND ${where} GROUP BY ${DAY}, clientRequestPath ORDER BY n DESC LIMIT ${JOIN_LIMIT}`, params: extra });
   const hosts = { start: params.start, site, www: params.www };
@@ -70,15 +69,15 @@ export const merge = ({ pages, errors, held, s4, s5 = [] }, ok) => {
   };
   for (const r of pages) if (!r.path.startsWith(PROBE)) { const c = cell(r.path, r); c.pages += num(r.n); c.dwell += num(r.dwell); }
   for (const r of errors) if (!r.path.startsWith(PROBE)) { const c = cell(r.path, r); c.errors += num(r.n); if (r.version) c.versions.push(r.version); }
-  for (const r of s4 || []) { const p = normPath(r.path); if (p != "/other" && ok(p)) cell(p, r).s4 += num(r.n); }
+  for (const r of s4 || []) { const p = normPath(r.path); if (p != "/other" && ok?.(p)) cell(p, r).s4 += num(r.n); }
   for (const r of s5) { const p = normPath(r.path); if (p != "/other") cell(p, r).s5 += num(r.n); }
   const has = new Set((held || []).filter((r) => num(r.n)).map(day));
   const total = (days, k) => { const v = days.map((d) => d[k]).filter((x) => x != null); return v.length ? v.reduce((a, b) => a + b, 0) : null; };
   const rows = [...table].map(([path, m]) => {
-    const page = path == "/other" || !ok || ok(path) || [...m.values()].some((d) => d.pages || d.errors);
+    const page = path == "/other" || !ok || ok(path) || [...m.values()].some((d) => d.pages || d.dwell || d.errors);
     const days = [...m.values()].sort((a, b) => (a.day < b.day ? 1 : -1)).map((d) => ({
       ...d, ...(!page && { pages: null, dwell: null, errors: null }),
-      s4: s4 && has.has(d.day) && path != "/other" && ok?.(path) ? d.s4 : null, s5: has.has(d.day) && path != "/other" ? d.s5 : null,
+      s4: s4 && (has.has(d.day) || d.s4) && path != "/other" && ok?.(path) ? d.s4 : null, s5: (has.has(d.day) || d.s5) && path != "/other" ? d.s5 : null,
     }));
     return { path, ...Object.fromEntries(["pages", "dwell", "errors", "s4", "s5"].map((k) => [k, total(days, k)])), days: days.filter((d) => d.errors || d.s4 || d.s5) };
   });
@@ -88,7 +87,7 @@ export const merge = ({ pages, errors, held, s4, s5 = [] }, ok) => {
 const join = async (env, site, days, routes, self) => {
   const allowed = hostOk(site) && (env.SITES ? siteAllowed(site, env.SITES) : site == self);
   const { pages, errors, ...http } = joinQueries(env, site, days, allowed ? routes : null), ok = routeMatch(routes);
-  const all = async (qs) => Object.fromEntries(await Promise.all(Object.entries(qs).map(async ([k, q]) => [k, await rows(env, q)])));
+  const all = async (qs, read = async (q) => (await env.ANALYTICS_SQL.query(q)).data) => Object.fromEntries(await Promise.all(Object.entries(qs).map(async ([k, q]) => [k, await read(q)])));
   const server = async () => {
     if (!allowed) return { reason: "No server numbers: SITES does not allow this site, or SITES is not set." };
     if (!http.held) return { reason: "No server numbers: ROUTES is not set." };
@@ -98,7 +97,7 @@ const join = async (env, site, days, routes, self) => {
     if (!main.value.held.length) return { reason: "No server numbers: Cloudflare returned no request data for this site." };
     return client.status == "rejected" ? { ...main.value, reason: "No 4xx numbers: the Cloudflare query failed. " + why(client.reason) } : { ...main.value, ...client.value };
   };
-  const [browser, { reason = null, ...cloud }] = await Promise.all([all({ pages, errors }), server()]);
+  const [browser, { reason = null, ...cloud }] = await Promise.all([all({ pages, errors }, (q) => rows(env, q)), server()]);
   const since = (cloud.held || []).map((r) => String(r.k).slice(0, 10)).sort()[0] ?? null;
   return { rows: merge({ ...browser, ...cloud }, ok), reason, since, cut: [browser.pages, browser.errors, cloud.s4, cloud.s5].some((l) => l?.length >= JOIN_LIMIT) };
 };
@@ -406,7 +405,7 @@ export const CLIENT = `(() => {
       const vitals = $("div", quality, null, "vitals");
       metric(vitals, "LCP average", cwv.lcp.avg == null ? "-" : fmt(cwv.lcp.avg) + "ms", \`Average of \${fmt(cwv.lcp.n)} measured LCP rows.\`);
       metric(vitals, "CLS average", cwv.cls.avg == null ? "-" : fmt(cwv.cls.avg, 3, 1e-3), \`Average of \${fmt(cwv.cls.n)} measured CLS rows.\`);
-      group(quality, "Errors", err.rows, (r) => r.class + " " + r.script + ":" + r.line, 3, (r) => r.n, (r) => \`\${r.class} \${r.script}:\${r.line}: \${fmt(r.n)}\${r.version ? ", version " + r.version : ""}\`);
+      group(quality, "Errors", err.rows, (r) => r.class + " " + r.script + ":" + r.line + (r.version ? " · " + r.version.slice(0, 8) : ""), 3, (r) => r.n, (r) => \`\${r.class} \${r.script}:\${r.line}: \${fmt(r.n)}\${r.version ? ", version " + r.version : ""}\`);
       group(quality, "Outbound & downloads", out.rows, (r) => \`\${r.kind == "dl" ? "." : ""}\${r.target}\`);
       joined(card("Browser and server by path", "wide"), join);
     } catch (e) {

@@ -614,7 +614,7 @@ test("join: the HTTP queries keep the site's hosts, separate 4xx from 5xx, and f
   const q = joinQueries({}, "example.com", 7, "/, /pricing,/blog/*,/item/:x", NOW);
   assert.deepEqual(Object.keys(q), ["pages", "errors", "held", "s4", "s5"]);
   for (const k of ["held", "s4", "s5"]) {
-    assert.match(q[k].query, /FROM events\.httpRequests WHERE timestamp >= \$start AND clientRequestHttpHost IN \(\$site, \$www\)/, k);
+    assert.match(q[k].query, /FROM events\.httpRequests WHERE timestamp >= \$start AND requestSource = 'eyeball' AND clientRequestHttpHost IN \(\$site, \$www\)/, k);
     assert.deepEqual([q[k].params.site, q[k].params.www, q[k].params.start], ["example.com", "www.example.com", "2026-12-17T10:00:00.000Z"], k);
     assert.doesNotMatch(q[k].query, /pricing|blog|example\.com|accountTag|zoneTag|FORMAT/, k);
   }
@@ -654,6 +654,8 @@ test("join: rows merge by normalized path and day; unknown stays null and is nev
   assert.deepEqual(row("/signup"), { path: "/signup", pages: 60, dwell: 900, errors: 33, s4: 3, s5: 0, days: [{ day: "2026-12-23", pages: 20, dwell: 300, errors: 33, versions: ["v-2", "older"], s4: 3, s5: 0 }] });
   assert.deepEqual([row("/api/contact").pages, row("/api/contact").errors, row("/api/contact").s4, row("/api/contact").s5], [null, null, null, 18]);
   assert.deepEqual([row("/other").pages, row("/other").s4, row("/other").s5], [5, null, null]);
+  const late = merge({ pages: [{ k: at(23), path: "/gone", n: 0, dwell: 5 }], errors: [], held: [{ k: at(23), n: 1 }], s4: [{ k: at(24), path: "/", n: 2 }], s5: [{ k: at(24), path: "/api/x", n: 1 }] }, routeMatch("/"));
+  assert.deepEqual(late.map((r) => [r.path, r.pages, r.s4, r.s5]), [["/api/x", null, null, 1], ["/", 0, 2, null], ["/gone", 0, null, 0]]);
   const other = { pages: [], errors: [], held: [{ k: at(23), n: 1 }], s4: [{ k: at(23), path: "/other", n: 2 }], s5: [{ k: at(23), path: "/other", n: 4 }] };
   assert.deepEqual(merge(other, routeMatch("/*")), []);
   assert.deepEqual(merge({ ...other, pages: [{ k: at(23), path: "/other", n: 1, dwell: 0 }] }, routeMatch("/*")).map((r) => [r.s4, r.s5]), [[null, null]]);
@@ -679,9 +681,9 @@ test("join: the data route checks the site before it reads HTTP data, and keeps 
     assert.ok(r.body.reason, q);
     assert.deepEqual([r.body.rows[0].pages, r.body.rows[0].s4, r.body.rows[0].s5], [3, null, null], q);
   }
-  for (const http of [async () => { throw new Error("x".repeat(400)); }, async () => ({ data: [] })]) {
+  for (const http of [async () => { throw new Error("x".repeat(400)); }, async () => { throw new Error("Dataset events.httpRequests does not exist"); }, async () => ({ data: [] })]) {
     r = await ask("", {}, http);
-    assert.match(r.body.reason, /^No server numbers: (the Cloudflare query failed\. x{300}|Cloudflare returned no request data for this site\.)$/);
+    assert.match(r.body.reason, /^No server numbers: (the Cloudflare query failed\. (x{300}|Dataset events\.httpRequests does not exist)|Cloudflare returned no request data for this site\.)$/);
     assert.deepEqual([r.body.rows[0].pages, r.body.rows[0].s5], [3, null]);
   }
   r = await ask("", {}, async (x) => { if (x.query.includes("< 500")) throw new Error("too many parameters"); return { data: [{ k: at(23), path: "/", n: 1 }] }; });
@@ -697,6 +699,7 @@ test("join: the client shows - for unknown and names the reason; a failed join k
   const rows = dom.all.filter((e) => e.tag == "tr").map((e) => e.children.map((c) => c.textContent || c.children[0]?.children[0]?.textContent));
   assert.deepEqual(rows[2], ["/api/contact", "-", "-", "-", "-", "18"]);
   assert.ok(texts(dom).some((t) => t.includes("31 browser errors (version 6f1c2a9e")));
+  assert.ok(["TypeError /app.js:120 · 6f1c2a9e", "Other inline:3 · older", "Error ext:0"].every((t) => texts(dom).includes(t)));
   assert.ok(texts(dom).includes("TypeError /app.js:120: 44, version 6f1c2a9e-0b7d-4c1e-9a55-2d3e4f5a6b7c") && texts(dom).includes("Error ext:0: 9"));
   dom = await run({ ...DEMO, join: { ...DEMO.join, reason: "No server numbers: ROUTES is not set." } });
   assert.ok(texts(dom).includes("No server numbers: ROUTES is not set."));

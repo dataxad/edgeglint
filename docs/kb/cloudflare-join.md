@@ -30,9 +30,11 @@ Which HTTP paths appear. Each path goes through `normPath` first.
 
 `ROUTES` does not change and stays the list of public pages. The limit of this rule: a 4xx on an API route, such as a wrong 429, does not show here.
 
+The HTTP queries keep only `requestSource = 'eyeball'`, the requests of end users. Without it, Cloudflare also counts the requests that a Worker makes itself: each miss of its own cache is a 504 on the cache key URL ([Cache API](https://developers.cloudflare.com/workers/runtime-apis/cache/)). On 2026-12-24 that showed 77 false 5xx for the dashboard route in two days, while Workers Logs had none.
+
 The binding covers the whole account. The query must filter on the site's host with and without `www.`, because the request host is raw and the stored site has no `www.`. The dashboard checks the requested site against `SITES` before it runs this query. Without `SITES`, it accepts only the host of the request.
 
-The dashboard sums the days of the selected range for each path; the detail of a path gives the days with failures and the versions. The queries read 4xx and 5xx separately, and filter 4xx paths before their 1000-row limit. HTTP data goes back at most 31 days. A day without HTTP data is unknown, not 0. Without `ROUTES` there are no server numbers. The 4xx query holds each page route as a parameter and skips script routes, which never match a page path, so a very long route list can make it fail; the 5xx numbers then stay, and the table gives the error.
+The dashboard sums the days of the selected range for each path; the detail of a path gives the days with failures and the versions. The queries read 4xx and 5xx separately, and filter 4xx paths before their 1000-row limit. HTTP data goes back at most 31 days, the figure that the GraphQL limits page gives. A day without HTTP data is unknown, not 0. Without `ROUTES` there are no server numbers. The 4xx query holds each page route as a parameter and skips script routes, which never match a page path, so a very long route list can make it fail; the 5xx numbers then stay, and the table gives the error.
 
 The columns count different things and must not be divided by each other: HTTP requests include bots and clients without JavaScript; measured pages exclude refused countries, GPC, DNT and opt-out.
 

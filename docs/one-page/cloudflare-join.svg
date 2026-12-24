@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 880" width="1400" height="880" role="img" aria-labelledby="t6 d6">
 <title id="t6">One page, two halves: edgeglint sees the browser, Cloudflare sees the request</title>
-<desc id="d6">Proposed design for edgeglint-dev issue 60. Top: three sources and what each one keeps. Middle: two queries merged by path and day into one table on the edgeglint dashboard, with example numbers. Bottom: how a browser error gets its Worker version, why there is no link to a single request, and the build order. Detail: docs/kb/cloudflare-join.md.</desc>
+<desc id="d6">Accepted design for edgeglint-dev issue 60. Top: three sources and what each one keeps. Middle: two queries merged by path and day into one table on the edgeglint dashboard, with example numbers. Bottom: how a browser error gets its Worker version, why there is no link to a single request, and the build order. Detail: docs/kb/cloudflare-join.md.</desc>
 <defs>
 <marker id="a6" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1c2733"/></marker>
 </defs>

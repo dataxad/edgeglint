@@ -1,13 +1,11 @@
 # Dashboard screenshot
 
-`dashboard-demo.jpg` is the existing public Edgeglint dashboard image from the DataXad project site, copied without image edits.
+`dashboard-demo.jpg` is the edgeglint dashboard with `DASH_DEMO=1`, rendered on a local server in headless Chrome.
 
-- Source: https://dataxad.com/assets/blog/edgeglint-dashboard-fold-demo.jpg (the DataXad site; its source repository is private, so the repository link is not given).
-- Retrieved: 2026-11-02.
-- Git blob: `339f3ed4a8e6742ca1528316ac56017d96668ac7` (`git hash-object docs/images/dashboard-demo.jpg` gives the same value).
-- SHA-256: `8faee2c700e1b6316a2d4390469bbdd1c4942c57c103d14e6300168b235c6baf`.
-- Dimensions: 1440 × 900.
-- Visible version: edgeglint v0.2.0, build `758780e`.
+- Made: 2026-12-25.
+- SHA-256: `e08759009bae154bb056f384d60744c8549f96ae8712dc8a4092e48521ac2b98`.
+- Dimensions: 1440 × 1060.
+- Visible version: edgeglint v0.3.0, build `b5b1c97`.
 - The image visibly says **Demo data**, uses `example.com` and displays generic fixtures. Its markup-shaped fixture is deliberately displayed as text. It is not customer analytics or a current production-health receipt.
 
-The image was visually inspected for this README. It documents the version shown in its footer, not a fresh production-health or deployment check.
+It documents the version shown in its footer, not a production deployment.

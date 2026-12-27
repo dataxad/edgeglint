@@ -16,14 +16,11 @@ for (const [file, src] of Object.entries(code)) {
   test(`${file} reads no forbidden property`, () => {
     assert.deepEqual(src.match(FORBIDDEN), null);
     if (file == "src/rules.js") return;
-    assert.equal((src.match(/\bvalue\b/g) || []).length, 1);
+    assert.doesNotMatch(src, /\bvalue\b|\breferrer\b|\binnerWidth\b|PerformanceObserver/);
     assert.equal((src.match(/\battributes\b/g) || []).length, 1);
     assert.match(src, /\battributes(: true \}|:!0\})\)/);
   });
 }
-test("the one value read is in the layout-shift handler", () => {
-  assert.match(code["src/tracker.js"], /win \+= e\.value/);
-});
 test("dist/tracker.js is at most 3072 bytes gzip -9", () => {
   assert.ok(gzipSync(DIST, { level: 9 }).length <= 3072);
 });
@@ -34,9 +31,9 @@ const child = (tag, parent, extra) => {
   parent.children.push(c);
   return c;
 };
-const tracker = ({ pathname = "/pricing", referrer = "https://www.Google.com/search?q=x", types = [], location = {} } = {}) => {
+const tracker = ({ pathname = "/pricing", referrer = "https://www.Google.com/search?q=x", location = {} } = {}) => {
   const on = {}, opts = {}, html = el("HTML"), body = child("BODY", html);
-  const t = { on, opts, body, sent: [], fetched: [], timers: [], obs: {}, now: 0, beacon: [] };
+  const t = { on, opts, body, sent: [], fetched: [], timers: [], now: 0, beacon: [] };
   const listen = (k, f, o) => ((on[k] = f), (opts[k] = o));
   const doc = { cookie: "", referrer, body, documentElement: { scrollHeight: 2000 }, visibilityState: "visible", addEventListener: listen };
   const g = {
@@ -48,11 +45,6 @@ const tracker = ({ pathname = "/pricing", referrer = "https://www.Google.com/sea
     clearTimeout: (x) => t.timers.includes(x) && t.timers.splice(t.timers.indexOf(x), 1),
     fetch: (u, o) => (t.fetched.push([u, o]), Promise.resolve()),
     MutationObserver: class { constructor(f) { t.mutate = f; } observe(node, o) { t.mo = o; } },
-    PerformanceObserver: Object.assign(class {
-      constructor(f) { this.f = f; this.q = []; }
-      observe({ type }) { t.obs[type] = this; }
-      takeRecords() { return this.q.splice(0); }
-    }, { supportedEntryTypes: types }),
     window: { innerWidth: 800, innerHeight: 1000, scrollY: 0, addEventListener: listen },
   };
   new Function(...Object.keys(g), DIST)(...Object.values(g));
@@ -92,7 +84,8 @@ test("C1: the first flush has f=1, the next flush has f=0 and only the deltas, a
   const [a, b, ...rest] = t.beacons();
   assert.equal(rest.length, 0);
   assert.equal(t.sent[0][0], "https://example.com/api/t");
-  assert.deepEqual([a.f, a.qb, a.dw, a.clk, a.r, a.d, a.sc, a.lcp, a.cls], [1, 0, 5, [["main:nth-child(2)>button:nth-child(1)", 1, 0, 0]], "google.com", "m", 5, -1, -1]);
+  assert.deepEqual([a.v, a.f, a.qb, a.dw, a.clk, a.sc], [2, 1, 0, 5, [["main:nth-child(2)>button:nth-child(1)", 1, 0, 0]], 5]);
+  assert.deepEqual(Object.keys(a), ["v", "f", "qb", "p", "sc", "dw", "clk", "err", "out"]);
   assert.deepEqual([b.f, b.qb, b.dw, b.clk.length, b.sc], [0, 0, 10, 0, 5]);
   assert.ok(valid(a) && valid(b));
 });
@@ -195,20 +188,6 @@ test("C3: when sendBeacon gives false, the tracker uses fetch with keepalive one
   t.tick(1000);
   t.hide();
   assert.deepEqual([t.sent.length, t.fetched.length], [2, 1]);
-});
-
-test("C4: LCP and CLS come from the observers and from takeRecords at flush", () => {
-  const t = tracker({ types: ["largest-contentful-paint", "layout-shift"] });
-  const lcp = t.obs["largest-contentful-paint"], ls = t.obs["layout-shift"];
-  lcp.f({ getEntries: () => [{ startTime: 1234.4 }] });
-  ls.f({ getEntries: () => [{ startTime: 100, value: 0.05 }, { startTime: 400, value: 0.5, hadRecentInput: true }] });
-  lcp.q.push({ startTime: 2000 });
-  ls.q.push({ startTime: 300, value: 0.02 });
-  t.hide();
-  assert.deepEqual([t.beacons()[0].lcp, t.beacons()[0].cls], [2000, 70]);
-  const u = tracker();
-  u.hide();
-  assert.deepEqual([u.beacons()[0].lcp, u.beacons()[0].cls], [-1, -1]);
 });
 
 test("C5: dead clicks need no DOM change in 1 s; an attribute change counts; a link click is never dead", () => {
@@ -342,40 +321,28 @@ test("D2 canary: no marker from the DOM, the error, the referrer or the location
   assert.ok(valid(JSON.parse(body)), body);
 });
 
-test("D2 canary: the referrer and the outbound host go only as their registrable domains", async () => {
+test("D2 canary: the referrer never goes, and the outbound host goes only as its registrable domain", async () => {
   const t = tracker({ referrer: "https://alice-secret.example.com/x" });
   t.click(link(t.body, "bob-private.example.org"));
   t.hide();
   const body = t.sent[0][1];
   assert.doesNotMatch(body, /alice-secret|bob-private/);
-  assert.deepEqual([JSON.parse(body).r, JSON.parse(body).out], ["example.com", [["example.org", "out", 1]]]);
+  assert.deepEqual(JSON.parse(body).out, [["example.org", "out", 1]]);
   const rows = [];
   await collect(new Request("https://shop.example.net/api/t", { method: "POST", body, headers: { "user-agent": "Mozilla/5.0" } }), { TELEMETRY: { writeDataPoint: (x) => rows.push(x) } }, { country: "US" });
-  assert.equal(rows[0].blobs[3], "example.com");
+  assert.equal(rows.length, 3);
   assert.doesNotMatch(JSON.stringify(rows), /alice-secret|bob-private/);
 });
 
-test("each count stops at 10000, and LCP and CLS go to their steps", () => {
-  const t = tracker({ types: ["largest-contentful-paint", "layout-shift"] });
+test("each count stops at 10000", () => {
+  const t = tracker();
   const main = child("MAIN", t.body), a = link(main, "github.com");
   for (let i = 0; i < 10005; i++) t.click(a), t.on.error({ error: { name: "Error" }, filename: "", lineno: 1, colno: 1 });
-  t.obs["largest-contentful-paint"].f({ getEntries: () => [{ startTime: 1249 }] });
-  t.obs["layout-shift"].f({ getEntries: () => [{ startTime: 100, value: 0.1149 }] });
   t.hide();
   const b = t.beacons()[0];
-  assert.deepEqual([b.clk[0][1], b.err[0][4], b.out[0][2], b.lcp, b.cls], [1e4, 1e4, 1e4, 1200, 110]);
+  assert.deepEqual([b.clk[0][1], b.err[0][4], b.out[0][2]], [1e4, 1e4, 1e4]);
   assert.ok(valid(b));
 });
-test("CLS stops at 100000, and collect accepts the beacon", async () => {
-  const t = tracker({ types: ["layout-shift"] });
-  t.obs["layout-shift"].f({ getEntries: () => Array.from({ length: 101 }, () => ({ startTime: 100, value: 1 })) });
-  t.hide();
-  const b = t.beacons()[0], rows = [];
-  assert.equal(b.cls, 1e5);
-  await collect(new Request("https://example.com/api/t", { method: "POST", body: JSON.stringify(b) }), { TELEMETRY: { writeDataPoint: (x) => rows.push(x) } }, { country: "US" });
-  assert.equal(rows[0]?.doubles[5], 1e5);
-});
-
 test("an SVG a element (no string hostname) does not stop the click handler and gives no out item", () => {
   const { t, btn } = page();
   btn.closest = () => ({ href: { baseVal: "x" } });
@@ -394,27 +361,20 @@ test("README.md and docs/research.md give the 3,072-byte budget and the quick-ex
 });
 
 
-test("later maxima replace earlier snapshots after tab switches without another pageview", async () => {
-  const t = tracker({ types: ["largest-contentful-paint", "layout-shift"] });
-  const lcp = t.obs["largest-contentful-paint"], cls = t.obs["layout-shift"];
+test("a later scroll depth replaces earlier snapshots after tab switches without another pageview", async () => {
+  const t = tracker();
   t.hide();
   t.show();
   t.win.scrollY = 600;
   t.on.scroll();
-  lcp.q.push({ startTime: 1200 });
-  cls.q.push({ startTime: 100, value: 0.05 });
   t.hide();
   t.show();
   t.win.scrollY = 1000;
   t.on.scroll();
-  lcp.q.push({ startTime: 2100 });
-  cls.q.push({ startTime: 200, value: 0.04 });
   t.on.pagehide({ persisted: true });
   t.on.pageshow({ persisted: true });
   t.hide();
-  assert.deepEqual(t.beacons().map(({ f, sc, lcp, cls, prev }) => [f, sc, lcp, cls, prev]), [
-    [1, 5, -1, 0, undefined], [0, 8, 1200, 50, [5, -1, 0]], [0, 10, 2100, 90, [8, 1200, 50]],
-  ]);
+  assert.deepEqual(t.beacons().map(({ f, sc, prev }) => [f, sc, prev]), [[1, 5, undefined], [0, 8, 5], [0, 10, 8]]);
   const rows = [];
   for (const b of t.beacons()) {
     assert.ok(valid(b));
@@ -422,20 +382,13 @@ test("later maxima replace earlier snapshots after tab switches without another 
       { TELEMETRY: { writeDataPoint: (x) => rows.push(x) } }, { country: "US" });
   }
   assert.equal(rows.reduce((n, { doubles: d }) => n + d[0], 0), 1);
-  const weight = (d) => d[0] + (d[7] || 0);
-  const buckets = new Map();
+  const weight = (d) => d[0] + d[7], buckets = new Map();
   for (const { doubles: d } of rows) buckets.set(d[1], (buckets.get(d[1]) || 0) + weight(d));
   assert.deepEqual([...buckets], [[5, 0], [8, 0], [10, 1]]);
-  for (const [i, expected] of [[4, 2100], [5, 90]]) {
-    const measured = rows.map((r) => r.doubles).filter((d) => d[i] >= 0);
-    const count = measured.reduce((n, d) => n + weight(d), 0);
-    assert.equal(count, 1);
-    assert.equal(measured.reduce((n, d) => n + weight(d) * d[i], 0) / count, expected);
-  }
   assert.equal(rows.reduce((n, { doubles: d }) => n + d[1] * weight(d), 0), 10);
 });
 
-test("unchanged or unsupported maxima add no corrections to a dwell flush", async () => {
+test("an unchanged scroll depth adds no corrections to a dwell flush", async () => {
   const t = tracker();
   t.hide();
   t.show();
@@ -446,7 +399,6 @@ test("unchanged or unsupported maxima add no corrections to a dwell flush", asyn
     { TELEMETRY: { writeDataPoint: (x) => rows.push(x) } }, { country: "US" });
   assert.equal(rows.length, 2);
   assert.equal(rows[1].doubles[7], 0);
-  assert.deepEqual(rows.map((r) => r.doubles.slice(4, 6)), [[-1, -1], [-1, -1]]);
 });
 
 test("public docs link no private dataxad repositories", () => {

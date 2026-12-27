@@ -13,20 +13,17 @@ export const sql = (env, { kind, site, start, select, where = "", tail = "", par
 const N = "count()", sum = (d) => `sum(${d})`;
 const PV = sum("double1"), WEIGHT = "(double1 + double8)", MAXIMA = ` AND ${WEIGHT} != 0`;
 const top = (col, n = 20, w = N) => ({ select: `${col} AS k, ${w} AS n`, tail: `GROUP BY ${col} ORDER BY ${w} DESC LIMIT ${n}` });
-// Maxima use the first snapshot and signed corrections. LCP and CLS -1 means unknown.
-// https://developers.cloudflare.com/analytics/sql-api/sql-reference/functions/ lists no percentile function that this binding can use; show the average only.
-const vital = (d) => ({ one: true, where: `${MAXIMA} AND ${d} >= 0`, select: `${sum(`${WEIGHT} * ${d}`)} / ${sum(WEIGHT)} AS avg, ${sum(WEIGHT)} AS n` });
+// Scroll uses the first snapshot and signed corrections.
 // Each dashboard data type is a set of named queries. `one` gives the first row, not the list.
 // 2026-10-23: ORDER BY must use an aggregate alias or a function expression in full. Do not use aliased grouped columns.
 export const QUERIES = {
   sites: { sites: { site: false, select: `index1 AS site, ${N} AS n`, tail: "GROUP BY index1 ORDER BY n DESC LIMIT 50" } },
   pv: {
-    totals: { one: true, select: `${PV} AS pageviews, ${sum("double7")} AS visits, ${sum("double3")} AS quick_exits, ${sum(`${WEIGHT} * double2`)} / ${PV} AS avg_scroll, ${sum("double4")} AS dwell, ${sum("double4")} / ${PV} AS avg_dwell` },
+    totals: { one: true, select: `${PV} AS pageviews, ${sum("double3")} AS quick_exits, ${sum(`${WEIGHT} * double2`)} / ${PV} AS avg_scroll, ${sum("double4")} AS dwell, ${sum("double4")} / ${PV} AS avg_dwell` },
     daily: { select: `toStartOfInterval(timestamp, INTERVAL '1' DAY) AS k, ${PV} AS n`, tail: "GROUP BY toStartOfInterval(timestamp, INTERVAL '1' DAY) ORDER BY toStartOfInterval(timestamp, INTERVAL '1' DAY)" },
-    paths: top("blob2", 20, PV), referrers: top("blob4", 20, PV), countries: top("blob5", 20, PV), browsers: top("blob6", 20, PV), os: top("blob7", 20, PV), devices: top("blob3", 20, PV),
+    paths: top("blob2", 20, PV),
     scroll: { where: MAXIMA, select: `double2 AS k, ${sum(WEIGHT)} AS n`, tail: "GROUP BY double2" },
   },
-  cwv: { lcp: vital("double5"), cls: vital("double6") },
   clk: { rows: { select: `blob2 AS path, blob3 AS el, ${sum("double1")} AS clicks, ${sum("double2")} AS rage, ${sum("double3")} AS dead`, tail: "GROUP BY blob2, blob3 ORDER BY sum(double1) DESC LIMIT 30" } },
   err: { rows: { select: `blob3 AS class, blob4 AS script, double1 AS line, blob5 AS version, ${sum("double3")} AS n`, tail: "GROUP BY blob3, blob4, double1, blob5 ORDER BY sum(double3) DESC LIMIT 30" } },
   out: { rows: { select: `blob3 AS kind, blob4 AS target, ${sum("double1")} AS n`, tail: "GROUP BY blob3, blob4 ORDER BY sum(double1) DESC LIMIT 30" } },
@@ -180,7 +177,7 @@ const diagnostic = async (request, env) => {
     ["c11", `SELECT blob2 AS path, sum(double1) AS n FROM ${ds} ${ws} GROUP BY blob2 ORDER BY n DESC LIMIT 20`],
     ["c12", `SELECT double2 AS k, count() AS n FROM ${ds} ${ws} AND double1 = 1 GROUP BY double2 ORDER BY double2`],
     ["c13", `SELECT double2 AS bucket, count() AS n FROM ${ds} ${ws} AND double1 = 1 GROUP BY double2 ORDER BY double2`],
-    ["c14", `SELECT sum(double1) AS pageviews, sum(double7) AS visits, sum(double1 * double2) / sum(double1) AS avg_scroll FROM ${ds} ${ws}`],
+    ["c14", `SELECT sum(double1) AS pageviews, sum(double1 * double2) / sum(double1) AS avg_scroll FROM ${ds} ${ws}`],
     ["c15", `SELECT index1 AS s FROM ${ds} ${w} GROUP BY index1 LIMIT 50`],
     ["c16", `SELECT blob2 AS site FROM ${ds} ${ws} GROUP BY blob2 LIMIT 5`],
     ["c17", `SELECT blob2 AS k FROM ${ds} ${ws} GROUP BY blob2 LIMIT 5`],
@@ -318,16 +315,16 @@ export const CLIENT = `(() => {
     rows(e, list, label, value, limit, detail);
   };
   const trend = (parent, list) => {
-    if (!list.length) return $("p", parent, "No pageviews in this range.", "empty");
+    if (!list.length) return $("p", parent, "No measured pages in this range.", "empty");
     const total = list.reduce((n, r) => n + Number(r.n || 0), 0);
     $("strong", parent, fmt(total), "trend-total");
-    $("span", parent, " pageviews in selected days", "trend-caption");
+    $("span", parent, " measured pages in selected days", "trend-caption");
     if (list.length == 1) return $("p", parent, \`\${String(list[0].k).slice(0, 10)} · Select more days to see a trend.\`, "empty");
     const width = 620, height = 130, pad = 10;
     const max = Math.max(1, ...list.map((r) => Number(r.n) || 0));
     const pts = list.map((r, i) => [pad + i * (width - pad * 2) / (list.length - 1), height - pad - (Number(r.n) || 0) / max * (height - pad * 2)]);
     const plot = $("div", parent, null, "trend-plot");
-    const g = svg("svg", { viewBox: \`0 0 \${width} \${height}\`, class: "trend", preserveAspectRatio: "none", role: "img", "aria-label": \`Pageviews by day from \${String(list[0].k).slice(0, 10)} to \${String(list.at(-1).k).slice(0, 10)}\` }, plot);
+    const g = svg("svg", { viewBox: \`0 0 \${width} \${height}\`, class: "trend", preserveAspectRatio: "none", role: "img", "aria-label": \`Measured pages by day from \${String(list[0].k).slice(0, 10)} to \${String(list.at(-1).k).slice(0, 10)}\` }, plot);
     svg("line", { x1: pad, y1: height - pad, x2: width - pad, y2: height - pad, class: "axis" }, g);
     svg("polygon", { points: \`\${pad},\${height - pad} \${pts.map((p) => p.join(",")).join(" ")} \${width - pad},\${height - pad}\`, class: "area" }, g);
     svg("polyline", { points: pts.map((p) => p.join(",")).join(" "), class: "line" }, g);
@@ -337,7 +334,7 @@ export const CLIENT = `(() => {
       e.type = "button";
       e.style.left = \`\${pts[i][0] / width * 100}%\`;
       e.style.top = \`\${pts[i][1] / height * 100}%\`;
-      const detail = \`\${String(r.k).slice(0, 10)}: \${fmt(r.n)} pageviews\`;
+      const detail = \`\${String(r.k).slice(0, 10)}: \${fmt(r.n)} measured pages\`;
       e.setAttribute("aria-label", detail);
       tip(e, detail);
     });
@@ -368,21 +365,19 @@ export const CLIENT = `(() => {
     if (j.cut) notes.push("A row limit was reached, so counts can be missing.");
     $("p", parent, notes.join(" "), "empty");
   };
-  const devices = { s: "<600 px", m: "600–1023 px", l: "≥1024 px" };
   const load = async () => {
     const id = ++loadId;
     main.replaceChildren($("p", null, "Loading…"));
     try {
-      const [pv, cwv, clk, err, out, join] = await Promise.all([...["pv", "cwv", "clk", "err", "out"].map(get), get("join").catch(() => null)]);
+      const [pv, clk, err, out, join] = await Promise.all([...["pv", "clk", "err", "out"].map(get), get("join").catch(() => null)]);
       if (id != loadId) return;
       main.replaceChildren();
       const t = pv.totals;
       const kpis = $("div", main, null, "kpis");
-      metric(kpis, "Pageviews", fmt(t.pageviews), "Pageviews count each page load once.");
-      metric(kpis, "Visits", fmt(t.visits), "Visits counted by the first pageview flush.");
-      metric(kpis, "Quick exits", fmt(t.quick_exits), "Visits that left quickly.");
-      metric(kpis, "Avg scroll", t.avg_scroll == null ? "-" : fmt(t.avg_scroll, 0, 10) + "%", "Average maximum scroll depth on measured pageviews.");
-      metric(kpis, "Avg dwell", t.avg_dwell == null ? "-" : fmt(t.avg_dwell) + "s", "Average time spent on a pageview.");
+      metric(kpis, "Measured pages", fmt(t.pageviews), "Page loads that sent a report. This is not total traffic: see Cloudflare Web Analytics.");
+      metric(kpis, "Quick exits", fmt(t.quick_exits), "Page loads that ended with less than 5 seconds on screen.");
+      metric(kpis, "Avg scroll", t.avg_scroll == null ? "-" : fmt(t.avg_scroll, 0, 10) + "%", "Average maximum scroll depth on measured pages.");
+      metric(kpis, "Avg dwell", t.avg_dwell == null ? "-" : fmt(t.avg_dwell) + "s", "Average time on screen for each measured page.");
       if (!Number(t.pageviews) && !clk.rows.length && !err.rows.length && !out.rows.length && !join?.rows.length) {
         const s = card("No measurements yet", "wide");
         $("p", s, "Try another site or date range. Privacy and country rules can also stop collection.", "empty");
@@ -390,21 +385,12 @@ export const CLIENT = `(() => {
       }
       const activity = card("Activity", "activity");
       trend(activity, pv.daily);
-      const content = card("Content & sources", "content");
-      group(content, "Top pages", pv.paths, (r) => r.k, 2);
-      group(content, "Referrers", pv.referrers, (r) => r.k, 2);
-      const audience = card("Audience mix", "audience");
-      group(audience, "Countries", pv.countries, (r) => r.k);
-      group(audience, "Browsers", pv.browsers, (r) => r.k);
-      group(audience, "Operating systems", pv.os, (r) => r.k);
-      group(audience, "Viewport width", pv.devices, (r) => devices[r.k] || r.k);
+      const content = card("Content", "content");
+      group(content, "Top pages", pv.paths, (r) => r.k, 5);
       const engagement = card("Engagement", "engagement");
-      group(engagement, "Scroll depth", pv.scroll, (r) => fmt(r.k * 10) + "%", 4, (r) => r.n, (r) => \`\${fmt(r.k * 10)}% depth: \${fmt(r.n)} pageviews\`);
-      group(engagement, "Clicks by element", clk.rows, (r) => r.path + " " + r.el, 3, (r) => r.clicks, (r) => \`\${r.path} \${r.el}: \${fmt(r.clicks)} clicks, \${fmt(r.rage)} rage, \${fmt(r.dead)} dead\`);
+      group(engagement, "Scroll depth", pv.scroll, (r) => fmt(r.k * 10) + "%", 11, (r) => r.n, (r) => \`\${fmt(r.k * 10)}% depth: \${fmt(r.n)} measured pages\`);
+      group(engagement, "Clicks by element", clk.rows, (r) => r.path + " " + r.el, 10, (r) => r.clicks, (r) => \`\${r.path} \${r.el}: \${fmt(r.clicks)} clicks, \${fmt(r.rage)} rage, \${fmt(r.dead)} dead\`);
       const quality = card("Quality & exits", "quality");
-      const vitals = $("div", quality, null, "vitals");
-      metric(vitals, "LCP average", cwv.lcp.avg == null ? "-" : fmt(cwv.lcp.avg) + "ms", \`Average of \${fmt(cwv.lcp.n)} measured LCP rows.\`);
-      metric(vitals, "CLS average", cwv.cls.avg == null ? "-" : fmt(cwv.cls.avg, 3, 1e-3), \`Average of \${fmt(cwv.cls.n)} measured CLS rows.\`);
       group(quality, "Errors", err.rows, (r) => r.class + " " + r.script + ":" + r.line + (r.version ? " · " + r.version.slice(0, 8) : ""), 3, (r) => r.n, (r) => \`\${r.class} \${r.script}:\${r.line}: \${fmt(r.n)}\${r.version ? ", version " + r.version : ""}\`);
       group(quality, "Outbound & downloads", out.rows, (r) => \`\${r.kind == "dl" ? "." : ""}\${r.target}\`);
       joined(card("Browser and server by path", "wide"), join);
@@ -441,25 +427,24 @@ select:focus-visible,.metric:focus-visible,.rank:focus-visible,.mark:focus-visib
 main{display:grid;grid-template-columns:1.25fr 1fr 1fr;grid-template-rows:auto minmax(205px,auto) minmax(340px,auto) auto;align-content:start;gap:12px;padding-top:14px;padding-bottom:10px;min-height:calc(100vh - 115px)}
 .card,.kpis{background:rgba(27,38,55,.96);border:1px solid var(--line);border-radius:12px;min-width:0}
 .card{padding:15px 17px;overflow:visible}.card h2{font-size:15px;line-height:1.2;letter-spacing:-.01em;margin:0 0 12px}
-.kpis{grid-column:1/-1;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));padding:10px 0}
+.kpis{grid-column:1/-1;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:10px 0}
 .metric{position:relative;min-width:0;padding:5px 16px;border-right:1px solid var(--line);cursor:help}.metric:last-child{border-right:0}.metric small{display:block;color:var(--dim);font-size:11px}.metric strong{display:block;font-size:24px;line-height:1.2;letter-spacing:-.03em;margin-top:2px}
-.activity{grid-column:1/3}.content{grid-column:3}.audience,.engagement,.quality{min-height:0}
+.activity,.engagement{grid-column:1/3}.content,.quality{grid-column:3}
 .group{min-width:0}.group h3{font-size:11px;color:var(--dim);font-weight:650;text-transform:uppercase;letter-spacing:.06em;margin:8px 0 4px}
-.content .group{margin-top:4px}.content .rank{height:19px}.content .group h3{margin:3px 0 2px}.audience{display:grid;grid-template-columns:1fr 1fr;column-gap:14px;align-content:start}.audience h2{grid-column:1/-1}.audience .group{margin-top:0}
+.engagement{display:grid;grid-template-columns:1fr 1fr;column-gap:14px;align-content:start}.engagement h2{grid-column:1/-1}.engagement .group h3{margin-top:0}
 .rank{position:relative;display:grid;grid-template-columns:minmax(0,1fr) 52px 38px;align-items:center;gap:6px;height:24px;cursor:help;border-radius:4px}.rank:hover,.rank:focus-visible{background:var(--tile)}
 .rank-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.track{height:5px;border-radius:4px;background:#31435b;overflow:hidden}.fill{display:block;height:100%;background:linear-gradient(90deg,var(--blue),var(--mint));border-radius:4px}.rank b{font-size:11px;text-align:right;font-weight:600}.more{display:block;position:relative;border:0;background:none;color:var(--mint);font:inherit;font-size:10px;margin-top:2px;padding:0;cursor:help}.more:hover .tip,.more:focus-visible .tip{display:block}
 .trend-total{font-size:26px;line-height:1;letter-spacing:-.04em}.trend-caption{color:var(--dim);font-size:11px}.trend-plot{position:relative;height:110px}.trend{display:block;width:100%;height:104px;margin-top:6px;overflow:visible}.trend .axis{stroke:var(--line);stroke-width:1}.trend .area{fill:#2d70a7;opacity:.25}.trend .line{fill:none;stroke:var(--mint);stroke-width:3;stroke-linejoin:round;stroke-linecap:round}
 .trend-marks{position:absolute;inset:0;height:104px;pointer-events:none}.mark{position:absolute;display:block;width:12px;height:12px;margin:-6px 0 0 -6px;border:2px solid var(--bg);border-radius:50%;background:var(--mint);padding:0;cursor:help;pointer-events:auto}.mark:hover,.mark:focus-visible{z-index:4;scale:1.25}
 .trend-axis{display:flex;justify-content:space-between;color:var(--dim);font-size:10px;margin-top:-1px}
-.vitals{display:grid;grid-template-columns:1fr 1fr;background:var(--tile);border-radius:7px;padding:5px 0}.vitals .metric{padding:3px 10px}.vitals .metric strong{font-size:17px}
 .tip{display:none;position:absolute;z-index:10;left:50%;bottom:calc(100% + 8px);width:max-content;max-width:min(280px,80vw);padding:7px 9px;border:1px solid #597293;border-radius:6px;background:#0c1523;color:var(--fg);font-size:11px;font-weight:400;line-height:1.3;text-align:left;white-space:normal;overflow-wrap:anywhere;box-shadow:0 8px 24px #0008;transform:translateX(-50%);pointer-events:none}
 .mark .tip{bottom:auto;top:calc(100% + 8px)}
 .mark:first-child .tip{left:0;transform:none}.mark:last-child .tip{left:auto;right:0;transform:none}
 .metric:hover .tip,.metric:focus-visible .tip,.rank:hover .tip,.rank:focus-visible .tip,.mark:hover .tip,.mark:focus-visible .tip{display:block}
 .joined{width:100%;border-collapse:collapse}.joined th,.joined td{padding:5px 8px;text-align:right;font-weight:400;border-top:1px solid var(--line);white-space:nowrap}.joined thead th{border-top:0;color:var(--dim);font-size:11px}.joined th:first-child{text-align:left;width:40%}.joined thead th{white-space:normal;vertical-align:bottom}.joined .bad{color:#ffb27a;font-weight:650}.path{position:relative;display:inline-block;vertical-align:bottom;max-width:100%;cursor:help}.path .rank-label{display:block;max-width:34ch}.path .tip{left:0;bottom:auto;top:calc(100% + 4px);transform:none}.path:hover .tip,.path:focus-visible .tip{display:block}
 .empty{color:var(--dim);margin:5px 0}.wide{grid-column:1/-1}footer{font-size:10px;color:var(--dim);padding-bottom:8px}
-@media(max-width:900px){main{grid-template-columns:1fr 1fr;grid-template-rows:auto;min-height:0}.kpis{grid-column:1/-1}.activity,.content{grid-column:auto}.audience{grid-column:1/-1}.quality{grid-column:1/-1}}
-@media(max-width:600px){header{display:block;padding:16px}header p{display:none}.controls{margin-top:12px}.controls label{flex:1}select{width:100%}main{display:block;padding:12px 16px}.card,.kpis{margin-bottom:12px}.card{padding:14px}.kpis{grid-template-columns:repeat(2,1fr)}.metric:nth-child(2n){border-right:0}.kpis .metric{padding:7px 12px}.metric strong{font-size:20px}.metric:nth-child(odd) .tip,.more .tip{left:0;transform:none}.metric:nth-child(even) .tip{left:auto;right:0;transform:none}.audience{display:block}.joined{font-size:12px}.joined th,.joined td{padding:5px 3px}.joined thead th{font-size:10px}.joined th:first-child{width:auto}.path .rank-label{max-width:12ch}.trend-plot{height:106px}.trend{height:100px}.trend-marks{height:100px}footer{padding:0 16px 12px}}
+@media(max-width:900px){main{grid-template-columns:1fr 1fr;grid-template-rows:auto;min-height:0}.kpis{grid-column:1/-1}.activity,.content{grid-column:auto}.engagement,.quality{grid-column:1/-1}}
+@media(max-width:600px){header{display:block;padding:16px}header p{display:none}.controls{margin-top:12px}.controls label{flex:1}select{width:100%}main{display:block;padding:12px 16px}.card,.kpis{margin-bottom:12px}.card{padding:14px}.kpis{grid-template-columns:repeat(2,1fr)}.metric:nth-child(2n){border-right:0}.kpis .metric{padding:7px 12px}.metric strong{font-size:20px}.metric:nth-child(odd) .tip,.more .tip{left:0;transform:none}.metric:nth-child(even) .tip{left:auto;right:0;transform:none}.engagement{display:block}.engagement .group h3{margin-top:8px}.joined{font-size:12px}.joined th,.joined td{padding:5px 3px}.joined thead th{font-size:10px}.joined th:first-child{width:auto}.path .rank-label{max-width:12ch}.trend-plot{height:106px}.trend{height:100px}.trend-marks{height:100px}footer{padding:0 16px 12px}}
 </style></head><body>
 <header><div><div class="brand">edgeglint<i>●</i>${demo ? '<span class="demo">Demo data</span>' : ''}</div><h1>Site overview</h1><p>Page activity, engagement, and quality in one view.</p></div>
 <div class="controls"><label>Site<select id="site"></select></label>

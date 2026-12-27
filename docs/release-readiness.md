@@ -13,7 +13,7 @@ Sources checked 2026-11-02: [GitHub npm registry](https://docs.github.com/en/pac
 ## Decisions required before publication
 
 - Confirm the registry identity and available package name. `edgeglint` is the current local manifest name, not proof that the npm name is available or owned. A scope is an alternative only after its owner is confirmed.
-- Select the first release version after reviewing the untagged 0.2.0 pilot history. Do not overwrite or retarget a published tag.
+- Select the first release version after reviewing the untagged pilot history. Do not overwrite or retarget a published tag.
 - Choose release assets and clearly state supported/untested installation paths. A README deploy button is not a fresh-account installation receipt.
 
 ## Package gap found in the current source
@@ -40,12 +40,12 @@ Keep generated modules out of Git, but include the tested generated modules in t
 
 ## Draft release notes outline
 
-**edgeglint 0.2.0 pilot — version subject to confirmation**
+**edgeglint 0.3.0 pilot — version subject to confirmation**
 
-First-party aggregate web analytics on Cloudflare Workers and Analytics Engine. The pilot includes pageviews and referral sources, scroll-depth buckets, bounded element-click measurements, JavaScript error classes, outbound/download counts and average LCP/CLS. The dashboard reads Analytics Engine through the SQL binding.
+First-party aggregate web analytics on Cloudflare Workers and Analytics Engine. The pilot includes measured pages, scroll-depth buckets, reading time, bounded element-click measurements, JavaScript error classes with the site version, outbound/download counts, and browser errors next to Cloudflare's 4xx and 5xx counts. Breaking change from 0.2.0: visits, referrers, countries, browsers, systems, width groups, LCP and CLS stop, because Cloudflare Web Analytics has them. The dashboard reads Analytics Engine through the SQL binding.
 
 No measurement cookies or visitor identifiers. Host/path allowlists, opt-out/privacy-signal checks and country-code exclusions remain enabled. This is not a compliance, consent-exemption, complete-coverage or production-compatibility guarantee.
 
-Known limits: no unique visitors, user histories, replay or heatmaps; regional exclusions; sampled Analytics Engine data and average-only vitals; installation requires the documented Cloudflare bindings and runtime configuration. Link to the exact tag's data-flow and installation documents.
+Known limits: no unique visitors, user histories, replay or heatmaps; regional exclusions; sampled Analytics Engine data; installation requires the documented Cloudflare bindings and runtime configuration. Link to the exact tag's data-flow and installation documents.
 
 Attach the final test receipt, source commit, archive inventory and checksums when available. Do not publish this outline as a completed release.

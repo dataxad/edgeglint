@@ -57,7 +57,7 @@ The edgeglint row is historical. Public source is available. There is no tag or 
 | [Cloudflare Web Analytics](https://developers.cloudflare.com/web-analytics/faq/) | Not verified | Not applicable | Not verified | No cookies or localStorage; count method not verified | No / no / no / not verified | Not applicable |
 | [Microsoft Clarity](https://learn.microsoft.com/en-us/clarity/faq) | Not verified | Not applicable | Not verified | Cookies need consent in the EEA, UK and Switzerland | Not verified / not verified / not verified / not verified | Not applicable |
 | [PostHog cookieless](https://posthog.com/docs/privacy/data-collection) | Not verified | Not verified; 2026-10-21 | Not verified | Server-side hash | Not verified / not verified / not verified / not verified | Not verified |
-| [edgeglint](../src/collect.js) | To be decided | Not verified; tree 2026-10-26 | Analytics Engine | No unique visitors; referrer-based visits | Yes / yes / yes / no | Pilot tree 0.2.0; no public release claimed |
+| [edgeglint](../src/collect.js) | Apache-2.0 | Not verified; tree 2026-10-26 | Analytics Engine | No unique visitors or visits | Yes / yes / yes / no | Pilot tree 0.3.0; no public release claimed |
 
 Counterscale uses one dataset for each deployment, with the site ID as its index.
 Its tracker first gets `/cache`. The server reads `If-Modified-Since` and sets `Last-Modified`.
@@ -152,12 +152,11 @@ edgeglint does not claim to be compliant or banner-free.
 Level 0 means the bounded fields below. See [measurement levels](tiers.md) for the proposed extensions. The collector checks each field against allowlists.
 
 A route list from the site build maps unknown paths to `/other`; identifier-like segments become `:x`.
-Referrers become a registrable domain or `other`.
 Sources: [rules](../src/rules.js), [collector](../src/collect.js).
 
-- Page fields: normalized path, referrer domain, country and device class `s`, `m` or `l`.
-- Browser fields: bounded browser and OS major versions.
-- Measurements: scroll in 10 percent steps, foreground dwell in 5 s steps, LCP in 100 ms steps and CLS in 0.01 steps.
+- Page field: normalized path.
+- Measurements: scroll in 10 percent steps and foreground dwell in 5 s steps.
+- Stopped in 0.3.0, because Cloudflare Web Analytics has them: referrer domain, country, width group, browser, system, visit flag, LCP and CLS.
 - Errors: set error class and script path, with line and column values.
 - Clicks: counts for each element path, from a 63-tag allowlist with `nth-child` only.
 - Outbound clicks: registrable domain or download extension.
@@ -166,14 +165,14 @@ Sources for these fields: [tracker](../src/tracker.js), [rules](../src/rules.js)
 
 The dataset does not keep IP addresses, raw User-Agent strings, cookies, local storage or visitor identifiers.
 It does not keep x/y coordinates, cursor traces, session replay, form contents, page text or query strings.
-The edge uses request information for country, bot checks, rate limits and version numbers, then discards the raw values.
+The edge uses request information for the country rule, bot checks and rate limits, then discards the values.
 Sources: [collector](../src/collect.js), [tracker](../src/tracker.js).
 
-A visit is a pageview with a referrer domain that is not the site, using the Cloudflare visit definition.
+A measured page is a page load that sent a report. Cloudflare Web Analytics gives visits.
 There is no unique-visitor identifier. A quick exit means total foreground dwell less than 5 s, set at pagehide.
 Sources: [Cloudflare metrics](https://developers.cloudflare.com/web-analytics/about/), [collector](../src/collect.js), [tracker](../src/tracker.js).
 
-The first beacon of a page load sends the pageview. Subsequent beacons send only delta counts and foreground dwell.
+The first beacon of a page load sends the measured page. Subsequent beacons send only delta counts and foreground dwell.
 The tracker flushes when a tab becomes hidden and at pagehide. The back/forward cache continues the same page load.
 Source: [tracker and flush tests](../test/tracker.test.js).
 

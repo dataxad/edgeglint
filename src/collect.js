@@ -4,8 +4,6 @@ import { dashRoutes } from "./dashboard.js";
 
 const BOT = /bot|crawl|spider|headless|lighthouse|preview|fetch/i;
 const EXCLUDE = new Set("XX T1 AT BE BG HR CY CZ DK EE FI FR DE GR HU IE IT LV LT LU MT NL PL PT RO SK SI ES SE IS LI NO GB CH GF GP MQ RE YT MF BL PM AX GI GG JE IM".split(" "));
-const BROWSERS = [["Edge", /Edg\w*\/(\d+)/], ["Opera", /OPR\/(\d+)/], ["Firefox", /(?:Firefox|FxiOS)\/(\d+)/], ["Chrome", /(?:Chrome|CriOS)\/(\d+)/], ["Safari", /Version\/(\d+).*Safari/]];
-const SYSTEMS = [["iOS", /(?:iPhone|iPad|iPod).*? OS (\d+)/], ["Android", /Android (\d+)/], ["macOS", /Mac OS X/], ["Windows", /Windows/], ["Linux", /Linux/]];
 
 const int = (lo, hi) => (x) => Number.isInteger(x) && x >= lo && x <= hi;
 const or = (...f) => (x) => f.some((g) => g(x));
@@ -19,34 +17,26 @@ const elOk = (x) =>
   typeof x == "string" && x.length <= 120 && x.split(">").length <= 12 && x.split(">").every((s) => (s = s.match(/^([a-z0-9]+)(:nth-child\([1-9]\d{0,2}\))?$/)) && (s[1] == "other" || TAGS.includes(s[1])));
 const clkOk = tuple(elOk, count, int(0, 1e4), int(0, 1e4));
 const SCHEMA = {
-  v: is(1),
+  v: is(1, 2),
   f: is(0, 1),
   qb: is(0, 1),
   p: pathOk,
-  r: text(255),
-  d: is("s", "m", "l"),
   sc: int(0, 10),
   dw: step(5, 86400),
-  lcp: or(is(-1), step(100, 6e4)),
-  cls: or(is(-1), step(10, 1e5)),
   clk: list(100, (x) => clkOk(x) && x[2] <= x[1] && x[3] <= x[1]),
   err: list(20, tuple(is(...ERRS, "Other"), scriptOk, line, line, count)),
   out: list(50, or(tuple(text(255), is("out"), count), tuple(is(...DL), is("dl"), count))),
 };
-const KEYS = Object.keys(SCHEMA);
-const previous = tuple(SCHEMA.sc, SCHEMA.lcp, SCHEMA.cls);
+const V1 = { ...SCHEMA, r: text(255), d: is("s", "m", "l"), lcp: or(is(-1), step(100, 6e4)), cls: or(is(-1), step(10, 1e5)) };
+const previousV1 = tuple(V1.sc, V1.lcp, V1.cls);
+const previousOk = (b) => (b.v == 2 ? SCHEMA.sc(b.prev) && b.prev <= b.sc : previousV1(b.prev) && b.prev.every((x, i) => x <= [b.sc, b.lcp, b.cls][i]));
+const schemaOk = (b, schema, keys = Object.keys(schema)) =>
+  Object.keys(b).length == keys.length + +Object.hasOwn(b, "prev") + +Object.hasOwn(b, "ver") && keys.every((k) => Object.hasOwn(b, k) && schema[k](b[k]));
 export const valid = (b) =>
-  !!b && typeof b == "object" && !Array.isArray(b) && Object.keys(b).length == KEYS.length + +Object.hasOwn(b, "prev") + +Object.hasOwn(b, "ver") && KEYS.every((k) => Object.hasOwn(b, k) && SCHEMA[k](b[k])) &&
+  !!b && typeof b == "object" && !Array.isArray(b) && schemaOk(b, b.v === 1 ? V1 : SCHEMA) &&
   (!Object.hasOwn(b, "ver") || text(64)(b.ver)) &&
-  (!Object.hasOwn(b, "prev") || (b.f == 0 && previous(b.prev) && b.prev.every((x, i) => x <= [b.sc, b.lcp, b.cls][i])));
+  (!Object.hasOwn(b, "prev") || (b.f == 0 && previousOk(b)));
 
-const pick = (ua, table) => {
-  for (const [name, re] of table) {
-    const m = ua.match(re);
-    if (m) return !m[1] ? name : m[1].length <= 3 ? `${name} ${m[1]}` : "other";
-  }
-  return "other";
-};
 export const cfOf = (req, c = req.headers.get("cf-ipcountry")) => req.cf ?? (c ? { country: c } : undefined);
 export const geoBlocked = (cf) => !/^[A-Z]{2}$/.test(cf?.country) || EXCLUDE.has(cf.country);
 const optedOut = (h) => h.get("sec-gpc") == "1" || h.get("dnt") == "1" || /(^|;\s*)t=0(;|$)/.test(h.get("cookie") || "");
@@ -65,13 +55,11 @@ export async function collect(request, env, cf = cfOf(request), { routes = env.R
     const site = siteOf(request);
     if (!valid(b) || !hostOk(site) || !siteAllowed(site, env.SITES)) return noStore();
     const ok = routeMatch(routes), p = isProbe(b.p) ? await probeKey(b.p.slice(PROBE.length)) : !ok || ok(b.p) ? b.p : "/other", js = (x) => (!ok || x == "ext" || x == "inline" || ok(x) ? x : "other");
-    const own = b.r.replace(/^www\./, "") == site;
-    const ref = !b.r ? "direct" : own ? "internal" : domainOf(b.r) || "other";
     const w = (blobs, doubles) => env.TELEMETRY?.writeDataPoint({ indexes: [site], blobs, doubles });
-    const dims = ["pv", p, b.d, ref, cf.country, pick(ua, BROWSERS), pick(ua, SYSTEMS)];
-    const correction = b.prev && b.prev.some((x, i) => x != [b.sc, b.lcp, b.cls][i]) ? 1 : 0;
-    w(dims, [b.f, b.sc, b.qb, b.dw, b.lcp, b.cls, b.f && !own ? 1 : 0, ...(b.prev ? [correction] : [])]);
-    if (correction) w(dims, [0, b.prev[0], 0, 0, b.prev[1], b.prev[2], 0, -1]);
+    const previous = b.v == 1 ? b.prev?.[0] : b.prev, corrected = previous != null && previous != b.sc;
+    const pv = (first, scroll, exit, dwell, weight) => w(["pv", p], [first, scroll, exit, dwell, -1, -1, 0, weight]);
+    pv(b.f, b.sc, b.qb, b.dw, +corrected);
+    if (corrected) pv(0, previous, 0, 0, -1);
     for (const [el, clicks, rage, dead] of b.clk) w(["clk", p, el], [clicks, rage, dead]);
     const served = versionOf(env), version = served && b.ver != served ? "older" : served;
     for (const [cls, script, ln, col, n] of b.err) w(["err", p, cls, js(script), version], [ln, col, n]);

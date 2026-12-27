@@ -119,4 +119,4 @@ Other national rules, including Swiss rules, are unverified here. Country codes 
 
 Examine Cloudflare logs, data locations, international data movements and actual retention in the deployed configuration.
 Daily-key management and unique-count precision on the SQL binding are unverified.
-The repository has no software license grant. Free platform capacity does not give software use rights.
+The software has the [Apache License 2.0](../LICENSE). Cloudflare terms and charges are separate.

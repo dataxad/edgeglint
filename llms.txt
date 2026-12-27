@@ -2,7 +2,7 @@
 
 > First-party web analytics on Cloudflare Workers and Analytics Engine, without measurement cookies or visitor identifiers.
 
-The country-code rule decreases coverage. No unique visitors or session replay. No consent exemption or license grant is promised.
+The country-code rule decreases coverage. No unique visitors or session replay. No consent exemption is promised. License: Apache-2.0.
 
 
 ## Documentation

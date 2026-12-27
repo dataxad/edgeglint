@@ -4,7 +4,7 @@ First read: `napkin --vault docs overview`, then [docs/kb/index.md](docs/kb/inde
 Start of work: from the tree you will work in, run `prior-art <2-4 topic words>`. Act on section 0 before building (fast-forward, rebase, or fetch again on 'freshness unknown'). Read section 3's open issues and PRs on the topic: continue or comment on an existing issue instead of filing a duplicate; items marked teammate are hands off.
 Read [README.md](README.md) for installation terms.
 Read [docs/data-flow.md](docs/data-flow.md) before deployment.
-The source is public. There is no license grant or npm package.
+The source is public under the [Apache License 2.0](LICENSE). There is no npm package.
 
 ## Prepare
 

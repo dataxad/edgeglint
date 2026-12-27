@@ -2,6 +2,7 @@
   "name": "edgeglint",
   "version": "0.2.0",
   "description": "First-party web analytics for Cloudflare Workers and Analytics Engine, without measurement cookies or visitor identifiers.",
+  "license": "Apache-2.0",
   "type": "module",
   "engines": {
     "node": ">=22"

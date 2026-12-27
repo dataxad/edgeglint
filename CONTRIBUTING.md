@@ -7,4 +7,4 @@ Keep each pull request small. Include its issue.
 Run `npm ci`, `npm test` and `npm run size` before the pull request.
 Include the check results in the pull request.
 Keep credentials and visitor data out of contributions.
-There is no license grant. See the README use terms.
+The project has the [Apache License 2.0](LICENSE). Section 5 applies to contributions.

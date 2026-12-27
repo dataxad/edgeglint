@@ -12,7 +12,6 @@ Sources checked 2026-11-02: [GitHub npm registry](https://docs.github.com/en/pac
 
 ## Decisions required before publication
 
-- Choose the software license. Current README and AGENTS.md explicitly reserve all rights. Do not infer MIT from public source or copy another project's license.
 - Confirm the registry identity and available package name. `edgeglint` is the current local manifest name, not proof that the npm name is available or owned. A scope is an alternative only after its owner is confirmed.
 - Select the first release version after reviewing the untagged 0.2.0 pilot history. Do not overwrite or retarget a published tag.
 - Choose release assets and clearly state supported/untested installation paths. A README deploy button is not a fresh-account installation receipt.
@@ -25,7 +24,7 @@ Keep generated modules out of Git, but include the tested generated modules in t
 
 ## Acceptance checklist
 
-- [ ] License approved; LICENSE, README and manifest agree.
+- [x] License approved (Apache-2.0, 2026-12-27); LICENSE, README and manifest agree.
 - [ ] Registry identity/name verified without printing or committing credentials.
 - [ ] Explicit public import contract for the Worker handler and supported adapters.
 - [ ] Build from a clean pinned checkout; record version and exact public source commit.

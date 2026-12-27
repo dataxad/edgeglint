@@ -33,7 +33,7 @@ or complete regional coverage. edgeglint does not provide those capabilities.
 **Pilot, with explicit trade-offs.** The current country-code rule excludes the EEA, UK, Switzerland and related areas,
 unknown countries and Tor. This reduces coverage; it is not a legal consent map or a compliance guarantee.
 Cloudflare still processes requests, and operational logs are separate from the measurement dataset.
-**The software license is undecided and all rights remain reserved.** Review the [use terms](#license) before adoption.
+edgeglint has the [Apache License 2.0](#license).
 
 ## Choose an installation
 
@@ -238,4 +238,6 @@ There is no tagged release or npm package. Pilot status does not give a compatib
 
 ## License
 
-> License: to be decided. Until a license file is added, all rights are reserved.
+Copyright 2026 Maylen Holdings LTD (DataXad).
+
+Licensed under the [Apache License, Version 2.0](LICENSE).

@@ -89,7 +89,7 @@ test("siteOf (from src/rules.js) keeps the :<port> part, thus the host rule reje
   assert.equal(at("https://www.example.com/x"), "example.com");
   assert.equal(at("https://a.example/x", "evil.example:8443"), "evil.example:8443");
   const rows = [], env = { TELEMETRY: { writeDataPoint: (x) => rows.push(x) } };
-  const body = JSON.stringify({ v: 1, f: 1, qb: 0, p: "/", r: "", d: "m", sc: 1, dw: 0, lcp: -1, cls: -1, clk: [], err: [], out: [] });
+  const body = JSON.stringify({ v: 2, f: 1, qb: 0, p: "/", sc: 1, dw: 0, clk: [], err: [], out: [] });
   for (const url of ["https://evil.example:8443/api/t", "https://evil.example/api/t"]) {
     const req = new Request(url, { method: "POST", body, headers: { "user-agent": "Mozilla/5.0" } });
     Object.defineProperty(req, "cf", { value: { country: "US" } });
@@ -106,7 +106,7 @@ test("same() compares keys", async () => {
 
 test("days must be 1, 7, 30 or 90 and kind must be known", async () => {
   for (const d of ["1", "7", "30", "90"]) assert.equal((await get("/api/t/dash/data?days=" + d, bearer)).status, 200, d);
-  for (const q of ["days=2", "days=-1", "days=7.0", "days=", "kind=foo", "kind=__proto__", "site=" + "a".repeat(81)]) assert.equal((await get("/api/t/dash/data?" + q, bearer)).status, 400, q);
+  for (const q of ["days=2", "days=-1", "days=7.0", "days=", "kind=foo", "kind=__proto__", "kind=cwv", "site=" + "a".repeat(81)]) assert.equal((await get("/api/t/dash/data?" + q, bearer)).status, 400, q);
 });
 
 test("diag: missing or incorrect authentication gives 404 without a query", async () => {
@@ -134,7 +134,7 @@ test("diag: cookie and bearer run all candidates in sequence with no cache", asy
     `SELECT blob2 AS path, sum(double1) AS n FROM ${ds} ${ws} GROUP BY blob2 ORDER BY n DESC LIMIT 20`,
     `SELECT double2 AS k, count() AS n FROM ${ds} ${ws} AND double1 = 1 GROUP BY double2 ORDER BY double2`,
     `SELECT double2 AS bucket, count() AS n FROM ${ds} ${ws} AND double1 = 1 GROUP BY double2 ORDER BY double2`,
-    `SELECT sum(double1) AS pageviews, sum(double7) AS visits, sum(double1 * double2) / sum(double1) AS avg_scroll FROM ${ds} ${ws}`,
+    `SELECT sum(double1) AS pageviews, sum(double1 * double2) / sum(double1) AS avg_scroll FROM ${ds} ${ws}`,
     `SELECT index1 AS s FROM ${ds} ${w} GROUP BY index1 LIMIT 50`,
     `SELECT blob2 AS site FROM ${ds} ${ws} GROUP BY blob2 LIMIT 5`,
     `SELECT blob2 AS k FROM ${ds} ${ws} GROUP BY blob2 LIMIT 5`,
@@ -212,14 +212,12 @@ test("weights: the SQL API weights count, sum and avg", () => {
   assert.ok(text("clk").includes("sum(double1) AS clicks"));
   assert.ok(text("err").includes("sum(double3) AS n"));
   assert.ok(text("err").includes("blob5 AS version") && text("err").includes("GROUP BY blob3, blob4, double1, blob5 "));
-  for (const d of ["double5", "double6"]) {
-    assert.ok(text("cwv").includes(` AND (double1 + double8) != 0 AND ${d} >= 0`));
-    assert.ok(text("cwv").includes(`sum((double1 + double8) * ${d}) / sum((double1 + double8)) AS avg, sum((double1 + double8)) AS n`));
-  }
   for (const kind of Object.keys(QUERIES)) {
     assert.doesNotMatch(text(kind), /_sample_interval/, kind);
     assert.doesNotMatch(text(kind), /DISTINCT/i, kind);
+    assert.doesNotMatch(text(kind), /double[567]\b|blob[67]\b/, kind);
   }
+  assert.doesNotMatch(text("pv"), /blob[3-7]\b/);
   assert.match(text("sites"), /SELECT index1 AS site, count\(\) AS n .* GROUP BY index1 ORDER BY n DESC LIMIT 50$/);
 });
 
@@ -280,15 +278,15 @@ test("all dashboard and health queries use listed functions and column expressio
   }
 });
 
-test("C2: pv counts use double1, visits double7, quick exits double3, dwell double4, and scroll adds corrections", () => {
+test("C2: pv counts use double1, quick exits double3, dwell double4, and scroll adds corrections", () => {
   const q = Object.fromEntries(build({}, "pv", "s", "t").map(([name, , x]) => [name, x.query]));
   const PV = "sum(double1)";
-  for (const part of [`${PV} AS pageviews`, "sum(double7) AS visits", "sum(double3) AS quick_exits", "sum(double4) AS dwell", `sum(double4) / ${PV} AS avg_dwell`, `sum((double1 + double8) * double2) / ${PV} AS avg_scroll`]) assert.ok(q.totals.includes(part), part);
+  for (const part of [`${PV} AS pageviews`, "sum(double3) AS quick_exits", "sum(double4) AS dwell", `sum(double4) / ${PV} AS avg_dwell`, `sum((double1 + double8) * double2) / ${PV} AS avg_scroll`]) assert.ok(q.totals.includes(part), part);
   assert.ok(q.daily.includes(`${PV} AS n`));
   const day = "toStartOfInterval(timestamp, INTERVAL '1' DAY)";
   assert.ok(q.daily.includes(`${day} AS k`));
   assert.ok(q.daily.endsWith(`GROUP BY ${day} ORDER BY ${day}`));
-  for (const [name, col] of [["paths", "blob2"], ["referrers", "blob4"], ["countries", "blob5"], ["browsers", "blob6"], ["os", "blob7"], ["devices", "blob3"]]) {
+  for (const [name, col] of [["paths", "blob2"]]) {
     assert.ok(q[name].includes(`${col} AS k, ${PV} AS n`), name);
     assert.ok(q[name].endsWith(`GROUP BY ${col} ORDER BY ${PV} DESC LIMIT 20`), name);
   }
@@ -314,7 +312,7 @@ test("the data route maps the SQL rows", async () => {
   const res = await get("/api/t/dash/data?kind=pv&days=30&site=a.com", bearer, { DASH_KEY: KEY, ANALYTICS_SQL });
   assert.equal(res.status, 200);
   const body = await res.json();
-  assert.deepEqual(body.totals, { pageviews: "5", visits: 0, quick_exits: 0, avg_scroll: "4.5", dwell: 0, avg_dwell: null });
+  assert.deepEqual(body.totals, { pageviews: "5", quick_exits: 0, avg_scroll: "4.5", dwell: 0, avg_dwell: null });
   assert.deepEqual(body.paths, [{ k: "/", n: "5", pageviews: "5", avg_scroll: "4.5" }]);
   assert.equal(calls.length, Object.keys(QUERIES.pv).length);
   assert.ok(calls.every((q) => q.params.site == "a.com" && Date.now() - Date.parse(q.params.start) - 30 * 864e5 < 6e4));
@@ -359,7 +357,7 @@ test("SQL error detail needs cookie or bearer auth and has a 500-character limit
         assert.equal(calls, before);
       }
       for (const headers of [bearer, { cookie: "dk=" + KEY }]) {
-        for (const kind of ["pv", "cwv", "sites"]) {
+        for (const kind of ["pv", "clk", "sites"]) {
           const res = await get("/api/t/dash/data?kind=" + kind, headers, env);
           assert.equal(res.status, 503);
           assert.equal(res.headers.get("cache-control"), "no-store");
@@ -449,12 +447,12 @@ test("cache: the stored copy is not private, the browser copy is private, and a 
     let n = 0;
     const env = { DASH_KEY: KEY, ANALYTICS_SQL: { query: async () => (n++, { data: [{ n: 1 }] }) } };
     for (let i = 0; i < 2; i++) {
-      const res = await get("/api/t/dash/data?kind=cwv&site=a.com", bearer, env);
+      const res = await get("/api/t/dash/data?kind=pv&site=a.com", bearer, env);
       assert.equal(res.status, 200);
       assert.equal(res.headers.get("cache-control"), "private, max-age=60");
-      assert.deepEqual((await res.json()).lcp, { avg: null, n: 1 });
+      assert.deepEqual((await res.json()).paths, [{ n: 1 }]);
     }
-    assert.equal(n, Object.keys(QUERIES.cwv).length);
+    assert.equal(n, Object.keys(QUERIES.pv).length);
     assert.deepEqual(puts, ["max-age=60"]);
     const h = await get("/api/t/health", {}, { ANALYTICS_SQL: env.ANALYTICS_SQL });
     assert.equal(h.headers.get("cache-control"), "max-age=60");
@@ -486,9 +484,7 @@ test("health: the cache key has only the site and the validated p; LIMITER can r
 test("0 rows: a row of nulls gives 0 for totals and null for averages", async () => {
   const ANALYTICS_SQL = { query: async (q) => ({ data: q.query.includes("GROUP BY") ? [] : [Object.fromEntries([...q.query.matchAll(/ AS (\w+)/g)].map(([, k]) => [k, k == "avg_dwell" ? "nan" : null]))] }) };
   const pv = await (await get("/api/t/dash/data?kind=pv", bearer, { DASH_KEY: KEY, ANALYTICS_SQL })).json();
-  assert.deepEqual(pv.totals, { pageviews: 0, visits: 0, quick_exits: 0, avg_scroll: null, dwell: 0, avg_dwell: null });
-  const cwv = await (await get("/api/t/dash/data?kind=cwv", bearer, { DASH_KEY: KEY, ANALYTICS_SQL })).json();
-  assert.deepEqual(cwv, { lcp: { avg: null, n: 0 }, cls: { avg: null, n: 0 } });
+  assert.deepEqual(pv.totals, { pageviews: 0, quick_exits: 0, avg_scroll: null, dwell: 0, avg_dwell: null });
 });
 
 const fakeDom = (data, fetchOverride) => {
@@ -525,16 +521,15 @@ test("XSS: the client puts the fixture markup into the DOM as text only", async 
   assert.ok(texts(dom).some((t) => t.includes("<img src=x onerror=alert(1)>")));
   assert.ok(dom.all.every((e) => Object.values(e.attrs).every((v) => !v.includes("<"))));
   assert.ok(!dom.ids.main.children.some((c) => /Cannot load/.test(c.textContent)));
-  assert.ok(texts(dom).includes("Viewport width"));
-  assert.ok(texts(dom).includes("<600 px"));
+  for (const t of ["Viewport width", "Referrers", "Countries", "LCP average", "Visits"]) assert.ok(!texts(dom).includes(t), t);
 });
 
 test("compact charts keep exact values available on focus", async () => {
-  const dom = await run(DEMO);
+  const dom = await run({ ...DEMO, pv: { ...DEMO.pv, paths: [["/", 1900], ["/pricing", 820], ["/a", 9], ["/b", 8], ["/c", 7], ["/d", 6], ["/<script>alert(1)</script>", 3]].map(([k, n]) => ({ k, n })) } });
   const marks = dom.all.filter((e) => e.className == "mark");
   assert.equal(marks.length, 7);
   assert.ok(marks.every((e) => e.tabIndex == 0 && e.attrs["aria-describedby"]));
-  assert.ok(texts(dom).some((t) => t.includes("pageviews")));
+  assert.ok(texts(dom).some((t) => t.includes("measured pages")));
   const widths = dom.all.filter((e) => e.className == "fill").map((e) => Number.parseFloat(e.style.width));
   assert.ok(widths.includes(100) && widths.some((n) => n < 50));
   const more = dom.all.find((e) => e.className == "more" && e.textContent == "+2 more");
@@ -543,9 +538,9 @@ test("compact charts keep exact values available on focus", async () => {
 });
 
 test("zero rows: the client shows - for a null average and does not multiply null", async () => {
-  const empty = { ...DEMO, pv: { ...DEMO.pv, totals: { pageviews: 0, visits: 0, quick_exits: 0, avg_scroll: null, dwell: 0, avg_dwell: null } }, cwv: { lcp: { avg: null, n: 0 }, cls: { avg: null, n: 0 } }, clk: { rows: [] }, err: { rows: [] }, out: { rows: [] }, join: { rows: [], reason: null, since: null, cut: false } };
+  const empty = { ...DEMO, pv: { ...DEMO.pv, totals: { pageviews: 0, quick_exits: 0, avg_scroll: null, dwell: 0, avg_dwell: null } }, clk: { rows: [] }, err: { rows: [] }, out: { rows: [] }, join: { rows: [], reason: null, since: null, cut: false } };
   const dom = await run(empty);
-  assert.deepEqual(dom.all.filter((e) => e.tag == "strong").map((e) => e.textContent), ["0", "0", "0", "-", "-"]);
+  assert.deepEqual(dom.all.filter((e) => e.tag == "strong").map((e) => e.textContent), ["0", "0", "-", "-"]);
   assert.ok(texts(dom).includes("No measurements yet"));
 });
 
@@ -585,10 +580,8 @@ test("a dataset that does not exist yet gives zeros and nulls; another SQL error
     res = await get("/api/t/dash/data?kind=pv", bearer, { DASH_KEY: KEY, ANALYTICS_SQL });
     const pv = await res.json();
     assert.equal(res.status, 200);
-    assert.deepEqual(pv.totals, { pageviews: 0, visits: 0, quick_exits: 0, avg_scroll: null, dwell: 0, avg_dwell: null });
+    assert.deepEqual(pv.totals, { pageviews: 0, quick_exits: 0, avg_scroll: null, dwell: 0, avg_dwell: null });
     assert.deepEqual([pv.daily, pv.paths, pv.scroll], [[], [], []]);
-    res = await get("/api/t/dash/data?kind=cwv", bearer, { DASH_KEY: KEY, ANALYTICS_SQL });
-    assert.deepEqual(await res.json(), { lcp: { avg: null, n: 0 }, cls: { avg: null, n: 0 } });
   }
   const ANALYTICS_SQL = throws("syntax error");
   let res = await get("/api/t/health", {}, { ANALYTICS_SQL });

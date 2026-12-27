@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 880" width="1400" height="880" role="img" aria-labelledby="t6 d6">
 <title id="t6">One page, two halves: edgeglint sees the browser, Cloudflare sees the request</title>
-<desc id="d6">Accepted design for edgeglint-dev issue 60. Top: three sources and what each one keeps. Middle: two queries merged by path and day into one table on the edgeglint dashboard, with example numbers. Bottom: how a browser error gets its Worker version, why there is no link to a single request, and the build order. Detail: docs/kb/cloudflare-join.md.</desc>
+<desc id="d6">Design of edgeglint-dev issue 60. Top: three sources and what each one keeps. Middle: two queries merged by path and day into one table on the edgeglint dashboard, with example numbers. Bottom: how a browser error gets its Worker version, why there is no link to a single request, and the build order. Detail: docs/kb/cloudflare-join.md.</desc>
 <defs>
 <marker id="a6" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1c2733"/></marker>
 </defs>
@@ -21,7 +21,7 @@ text{font-family:"Avenir Next","Helvetica Neue",Helvetica,Arial,sans-serif;fill:
 </style>
 <rect width="1400" height="880" fill="#f4f6f8"/>
 <text x="40" y="54" class="title">One page, two halves: edgeglint sees the browser, Cloudflare the request</text>
-<text x="40" y="80" class="sub">edgeglint · accepted; steps 1 to 3 built, step 4 not · issue #60 · 2026-12-24</text>
+<text x="40" y="80" class="sub">edgeglint · version 0.3.0 · issue #60 · 2026-12-25</text>
 
 <!-- sources -->
 <rect x="40" y="100" width="420" height="188" rx="10" class="ours"/>
@@ -46,7 +46,7 @@ text{font-family:"Avenir Next","Helvetica Neue",Helvetica,Arial,sans-serif;fill:
 <text x="960" y="156" class="s">Page views and visits</text>
 <text x="960" y="178" class="s">LCP and CLS (it adds INP)</text>
 <text x="960" y="200" class="s">Referrer, country, browser, system, device</text>
-<text x="960" y="222" class="s">edgeglint stops storing all of these</text>
+<text x="960" y="222" class="s">edgeglint 0.3.0 stores none of these</text>
 <text x="960" y="272" class="s b">Stays in Cloudflare's own dashboard.</text>
 
 <line x1="250" y1="288" x2="250" y2="326" class="flow"/>

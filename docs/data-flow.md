@@ -1,6 +1,6 @@
 # Data flow and privacy notice
 
-Source review: 2026-10-28, after the later-maximum correction. The error version and the HTTP read were added on 2026-12-24.
+Source review: 2026-10-28, after the later-maximum correction. The error version and the HTTP read were added on 2026-12-24. Version 0.3.0 stopped the fields that Cloudflare Web Analytics also has (2026-12-25).
 [Collector](../src/collect.js), [rules](../src/rules.js) and [tracker](../src/tracker.js) give the current behavior.
 This maps source behavior. It does not give approval for an adopter's deployed configuration.
 
@@ -18,19 +18,14 @@ All rows have the same three-month Analytics Engine retention.
 | all | timestamp | Analytics Engine write time; supplied by the platform. |
 | pv | blob1 | Collector constant `pv`; pageview or later flush. |
 | pv | blob2 | `p`: browser pathname normalized by `normPath`; `ROUTES` maps unknown paths to `/other`. |
-| pv | blob3 | `d`: viewport width group `s` below 600, `m` below 1024, else `l`. No exact width. |
-| pv | blob4 | `r`: referrer host becomes `direct`, `internal`, a registrable domain, or `other`. |
-| pv | blob5 | Cloudflare request country code; excluded, missing and invalid codes produce no row. |
-| pv | blob6 | Request User-Agent: known browser family and major version, else `other`. |
-| pv | blob7 | Request User-Agent: OS family; iOS and Android include major version, else family or `other`. |
 | pv | double1 | `f`: 1 only for the first flush; later rows contain 0. |
 | pv | double2 | `sc`: maximum visible scroll depth, rounded to steps 0–10. |
 | pv | double3 | `qb`: quick exit, 1 on the final pagehide below 5 s foreground dwell, else 0. |
 | pv | double4 | `dw`: foreground dwell since the preceding flush, rounded to 5 s; maximum 86400 s. |
-| pv | double5 | `lcp`: performance LCP in 100 ms steps, maximum 60000 ms; -1 means unavailable. |
-| pv | double6 | `cls`: maximum CLS session window ×1000, rounded to steps of 10; maximum 100000; -1 means unavailable. |
-| pv | double7 | Visit flag: first flush and referrer different from this site, including direct traffic. |
-| pv | double8 | Correction weight: 1 for changed maxima, -1 for their previous snapshot; otherwise 0 or absent. |
+| pv | double5 | Stopped in 0.3.0: constant -1. |
+| pv | double6 | Stopped in 0.3.0: constant -1. |
+| pv | double7 | Stopped in 0.3.0: constant 0. |
+| pv | double8 | Correction weight: 1 for a changed scroll maximum, -1 for its previous snapshot; otherwise 0. |
 | clk | blob1 | Collector constant `clk`. |
 | clk | blob2 | Same normalized and allowed `p` as the page row. |
 | clk | blob3 | Click target ancestry: allowed tags and `nth-child`; at most 12 steps and 120 characters. |
@@ -51,13 +46,17 @@ All rows have the same three-month Analytics Engine retention.
 | out | blob4 | External target becomes a validated registrable domain; download target becomes an allowed `DL` file extension. |
 | out | double1 | Count for the link category and target; integer 1–10000. |
 
-`v` validates schema version 1; the collector does not keep it as a field.
+Rows from before 0.3.0 stay for their three months. In those `pv` rows, blob3 to blob7 hold the width group, referrer domain, country code, browser and system,
+and double5 to double7 hold LCP, CLS and the visit flag. The dashboard does not read these slots. They get no new use while such rows exist.
+
+`v` gives the schema version; the collector does not keep it as a field. The tracker sends version 2.
+The collector also accepts version 1 from tabs that were open before the update. It validates the stopped fields of version 1, then drops them.
 Optional `ver` transmits, only with errors, the Worker version ID that the served tracker contained. All visitors of one release get the same ID.
 The collector compares it with its own ID and never stores the value from the browser.
-Optional `prev` transmits previous `sc`, `lcp` and `cls` maxima, not an identifier.
-A changed snapshot adds a negative-weight `pv` row with previous maxima and 0 counts.
+Optional `prev` transmits the previous `sc` maximum, not an identifier.
+A changed maximum adds a negative-weight `pv` row with the previous maximum and 0 counts.
 
-The positive row keeps current dimensions. The SQL dashboard uses these weights for maximum-value corrections.
+The SQL dashboard uses these weights for maximum-value corrections.
 
 The tracker reads `location.pathname`, with no query string.
 `normPath` replaces identifier-like segments with `:x`.
@@ -73,7 +72,7 @@ The collector validates bounded values again. It accepts at most 100 click, 20 e
 
 The browser sends measurements to same-origin `/api/t` through HTTPS.
 Cloudflare's network receives these requests and keeps rows in the adopter's Analytics Engine account.
-The collector reads raw User-Agent for bot checks and browser/OS categories.
+The collector reads raw User-Agent for bot checks only.
 
 It uses the request IP as the rate-limit key when `LIMITER` is available. The raw values do not go into dataset rows.
 Country codes, bot metadata, GPC, DNT and the opt-out cookie can stop collection.
@@ -116,8 +115,8 @@ See [research corrections](research.md#2026-10-27-corrections-checked-2026-10-28
 This template is not legal advice. Adapt it to the actual deployment before publication.
 
 > We use edgeglint to understand how people use this website and where its interface needs improvement.
-> It records allowed page paths, referral domains, country codes, broad browser and operating-system information, and viewport width groups.
-> It also records scroll depth, foreground time, element click counts, error classes and locations with the site version, outbound domains, download types, and web performance.
+> It records allowed page paths, scroll depth, foreground time, element click counts, error classes and locations with the site version, outbound domains and download types.
+> It reads the country code and the User-Agent of each request to decide if it can record a report, and does not store them.
 > It uses no measurement cookies or visitor identifiers, but combinations of these fields can still be personal data.
 > Cloudflare processes requests on its network and retains measurement rows for three months in our account.
 > Our configuration excludes specified country codes and respects Global Privacy Control, Do Not Track and an explicit opt-out.
@@ -125,3 +124,4 @@ This template is not legal advice. Adapt it to the actual deployment before publ
 
 Add the controller and contact, actual purposes and legal basis, request-log fields and retention, processor information, and applicable rights.
 Check actual collection settings and retention before using the template.
+Cloudflare Web Analytics is a different tool with its own fields and rules. Describe it separately if the site uses it.

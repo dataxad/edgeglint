@@ -2,14 +2,14 @@
 
 ### Useful website analytics, without visitor histories.
 
-See which pages get attention, how far people scroll, which buttons they click, and where JavaScript breaks.
+See how far people read, how long they stay, which buttons they click, and where JavaScript breaks.
 edgeglint runs on **Cloudflare Workers + Analytics Engine**, with a small same-origin tracker and a dashboard in your own account.
 
 **[Get started](#choose-an-installation)** · **[Why edgeglint](#why-edgeglint)** · **[What it measures](#choose-a-level)** · **[Privacy and data flow](docs/data-flow.md)** · **[Project page](https://dataxad.com/projects/edgeglint)**
 
-![edgeglint dashboard with labelled demo data: page activity, referral sources, scroll depth, element clicks, errors and performance averages](docs/images/dashboard-demo.jpg)
+![edgeglint dashboard with labelled demo data: page activity, scroll depth, element clicks, errors, and browser errors next to server errors](docs/images/dashboard-demo.jpg)
 
-*Actual edgeglint v0.2.0 dashboard, shown with generic demo fixtures. These are not customer traffic figures. [Screenshot provenance](docs/images/README.md).*
+*Actual edgeglint v0.3.0 dashboard, shown with generic demo fixtures. These are not customer traffic figures. [Screenshot provenance](docs/images/README.md).*
 
 ## Why edgeglint
 
@@ -17,14 +17,15 @@ edgeglint runs on **Cloudflare Workers + Analytics Engine**, with a small same-o
 - **Keep your Cloudflare stack.** A Worker collects measurements into Analytics Engine; the dashboard queries them through the Analytics SQL binding. No separate database server to operate.
 - **Serve the tracker from your own domain.** Script, collection endpoint and dashboard share your site's origin. The tracker has a tested ceiling of **3,072 bytes gzip**.
 - **Collect less by design.** No measurement cookies, localStorage or visitor identifiers. No form contents, page text, query strings, pointer trails or session replay in the measurement dataset.
-- **See engagement and quality together.** Page activity, referral sources, scroll, clicks, error counts, and average LCP/CLS share one overview.
+- **See browser and server failures together.** One table shows browser errors next to Cloudflare's 4xx and 5xx counts for the same page.
 - **Control what is measured.** Host/path allowlists, a collection-off switch, GPC, DNT and explicit opt-out checks are part of the collector, not optional dashboard filters.
 
 ### When to choose it
 
 edgeglint fits a Cloudflare-hosted site where aggregate page and interaction measurements answer the questions you need,
 and you prefer a small, inspectable collector over operating a separate analytics database.
-Cloudflare Web Analytics already supplies Core Web Vitals; edgeglint's focus is the additional bounded interaction and error measurements.
+Use it beside Cloudflare Web Analytics, which supplies page views, visits, referrers, countries, browsers, devices and Core Web Vitals.
+edgeglint does not measure these. It adds bounded interaction and error measurements.
 See the [source-linked comparison](docs/research.md#prior-art) for alternatives and the limits of that research.
 
 Choose another approach if you need unique visitors, returning-user histories, session replay, funnels tied to people,
@@ -56,7 +57,7 @@ The C3 path is untested here. Configure the account, bindings, routes and runtim
 ## Choose a level
 
 Start with **level 0**, the current measurement features, before adding a consent form or tracking service.
-It gives pageviews, referrer-based visits, scroll, clicks, errors, LCP and CLS averages, and width groups.
+It gives measured pages, scroll, reading time, quick exits, clicks, outbound links, downloads and errors.
 The dataset has no visitor identifiers. The country-code rule decreases coverage.
 
 - **Level 1** proposes daily unique visitors with a daily identifier and a different legal review.
@@ -75,13 +76,13 @@ Load the `edgeglint-install` skill from `.agents/skills/`, `.claude/skills/` or 
 
 ## What it never collects
 
-- IP addresses or raw User-Agent strings in the dataset.
+- IP addresses, User-Agent strings, country codes or referrers in the dataset.
 - Measurement cookies, local storage or visitor identifiers.
 - Pointer coordinates, cursor traces or session replay.
 - Form contents, page text or query strings.
 - Element IDs, CSS classes, attribute values or error messages.
 
-The edge reads request information for country, bot checks, rate limits and browser versions. It does not keep the raw values.
+The edge reads request information for the country rule, bot checks and rate limits. It does not keep these values.
 A visitor-selected opt-out cookie and a dashboard authentication cookie have different purposes. These cookies do not identify visitors for measurement.
 
 ## How it works
@@ -90,13 +91,14 @@ A visitor-selected opt-out cookie and a dashboard authentication cookie have dif
 - The edge uses Cloudflare's request country code to send an empty script for the EEA, UK, Switzerland and related areas.
   It also sends no tracker for unknown country codes or Tor.
 - The collector discards beacons from those regions. It sends 204 in each condition.
-- The tracker sends delta beacons when the tab becomes hidden and at `pagehide`. Only the first beacon counts a pageview.
-- Subsequent beacons contain new clicks, errors, outbound clicks, foreground dwell and maximum-value corrections. The back/forward cache continues the same page load.
-- Allowlists check paths, referrer domains, error classes and element paths. Click paths use tag names and `nth-child` only.
+- The tracker sends delta beacons when the tab becomes hidden and at `pagehide`. Only the first beacon counts a measured page.
+- Subsequent beacons contain new clicks, errors, outbound clicks, foreground dwell and maximum-value corrections for scroll. The back/forward cache continues the same page load.
+- Allowlists check paths, outbound domains, error classes and element paths. Click paths use tag names and `nth-child` only.
 - Analytics Engine keeps the rows. The dashboard reads them through `ANALYTICS_SQL`, with no API token.
 - Global Privacy Control, Do Not Track and the opt-out cookie stop collection. `/api/t?optout=1` sets the opt-out cookie for 13 months.
 
-A visit is a pageview with a referrer domain that is not the site. The project does not count unique visitors.
+A measured page is a page load that sent a report. It is not a total of page views: refused countries, GPC, DNT and opt-out send none.
+The project does not count visits or unique visitors.
 A quick exit means total foreground dwell less than 5 s, set at pagehide.
 The [collector](src/collect.js), [tracker](src/tracker.js) and [rules](src/rules.js) give the fields and allowlists.
 
@@ -160,7 +162,7 @@ The form sends the key in a POST body to `/api/t/dash/login`. The Worker sets an
 Without `DASH_KEY`, dashboard routes send 404. An incorrect key gives no data.
 
 Scripts can send `Authorization: Bearer <DASH_KEY>` to `/api/t/dash/data?site=example.com&days=7&kind=pv`.
-The permitted day values are `1`, `7`, `30` and `90`; types are `pv`, `clk`, `err`, `out`, `cwv`, `join` and `sites`.
+The permitted day values are `1`, `7`, `30` and `90`; types are `pv`, `clk`, `err`, `out`, `join` and `sites`.
 
 The table "Browser and server by path" (`join`) puts browser errors next to Cloudflare's 4xx and 5xx counts for the same path and day.
 A path outside `ROUTES` appears only with a 5xx. A `-` means unknown, not 0. Server counts are sampled, include bots and go back at most 31 days.
@@ -189,8 +191,8 @@ Before the first write, a missing dataset gives 0 counts, null averages and empt
 
 ```js
 navigator.sendBeacon("/api/t", JSON.stringify({
-  v: 1, f: 1, qb: 0, p: "/edgeglint-probe/deploycheck", r: "", d: "m",
-  sc: 0, dw: 0, lcp: -1, cls: -1, clk: [], err: [], out: []
+  v: 2, f: 1, qb: 0, p: "/edgeglint-probe/deploycheck",
+  sc: 0, dw: 0, clk: [], err: [], out: []
 }));
 ```
 
@@ -211,7 +213,7 @@ Analytics Engine keeps data for three months. The free allowance is 100,000 writ
 The research snapshot gives "Currently, you will not be billed"; check the [pricing](https://developers.cloudflare.com/analytics/analytics-engine/pricing/) before deployment.
 
 A flush writes 1 to 172 data points. Subsequent flushes can write more rows for one pageview.
-A dashboard load uses 20 queries, or 17 without `ROUTES`; health uses one. Answers use a 60 s cache. Each beacon is at most 16 KB.
+A dashboard load uses 13 queries, or 10 without `ROUTES`; health uses one. Answers use a 60 s cache. Each beacon is at most 16 KB.
 See [Analytics Engine limits](https://developers.cloudflare.com/analytics/analytics-engine/limits/) for platform limits.
 
 ## Known limits
@@ -219,7 +221,7 @@ See [Analytics Engine limits](https://developers.cloudflare.com/analytics/analyt
 - A `pagehide` with `persisted: true` sends `qb` 0. If the page does not come back, the quick-exit count is too low.
 - The dashboard selects rows by flush time. A correction can refer to a snapshot before the selected period.
 - Analytics Engine samples rows. The SQL binding applies sample weights; it has no `_sample_interval` column.
-- The dashboard shows average LCP and CLS, with no percentiles. It has no session replay, heatmaps or unique-visitor counts.
+- The dashboard has no page speed, traffic sources, countries or devices; use Cloudflare Web Analytics. It has no session replay, heatmaps or unique-visitor counts.
 - The geo policy does not measure the EEA, UK, Switzerland, related areas, unknown countries and Tor. It decreases measurement coverage.
 
 The project does not claim to be compliant or banner-free. Each operator must get a legal review for the deployment.
@@ -228,9 +230,16 @@ The country rule decreases collection. GDPR, ePrivacy, local law and cross-borde
 Cloudflare can keep request logs. The host settings control these logs.
 See [research and decisions](docs/research.md) for the sources, legal limits and decisions.
 
+## Update from 0.2.0
+
+Version 0.3.0 stops the measurements that Cloudflare Web Analytics also has: visits, referrers, countries, browsers, systems, width groups, LCP and CLS.
+Start Web Analytics for the site and describe it in the privacy notice before the update. Without it, stay on 0.2.0.
+The new collector accepts reports from tabs that still run the 0.2.0 tracker. Remove the stopped fields from the edgeglint part of your notice after the deployment.
+To go back, install the earlier version. The stopped measurements have a gap for the time that 0.3.0 was live.
+
 ## Status
 
-Pilot 0.2.0. The author runs edgeglint on two production sites.
+Pilot 0.3.0. The author runs edgeglint on two production sites.
 The source is public at [dataxad/edgeglint](https://github.com/dataxad/edgeglint).
 There is no tagged release or npm package. Pilot status does not give a compatibility or legal guarantee.
 

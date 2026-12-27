@@ -1,6 +1,6 @@
 {
   "name": "edgeglint",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "First-party web analytics for Cloudflare Workers and Analytics Engine, without measurement cookies or visitor identifiers.",
   "license": "Apache-2.0",
   "type": "module",
@@ -39,7 +39,6 @@
     "cloudflare-workers",
     "analytics-engine",
     "workers",
-    "core-web-vitals",
     "scroll-depth",
     "click-analytics"
   ],

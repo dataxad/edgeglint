@@ -7,11 +7,12 @@ import { normPath, pathOk, hostOk, regDomain, routeMatch, isProbe, domainOf, pro
 
 const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) MARKERUA7731 Chrome/130.0.0.0 Safari/537.36";
 const base = () => ({
-  v: 1, f: 1, qb: 1, p: "/blog/post-1", r: "news.example.org", d: "m", sc: 7, dw: 0, lcp: 1200, cls: 40,
+  v: 2, f: 1, qb: 1, p: "/blog/post-1", sc: 7, dw: 0,
   clk: [["main:nth-child(2)>a:nth-child(1)", 2, 0, 1]],
   err: [["TypeError", "/app.js", 10, 4, 1]],
   out: [["github.com", "out", 1], ["pdf", "dl", 2]],
 });
+const old = () => ({ ...base(), v: 1, r: "news.example.org", d: "m", lcp: 1200, cls: 40 });
 const env = () => {
   const rows = [];
   return { rows, TELEMETRY: { writeDataPoint: (p) => rows.push(p) } };
@@ -28,7 +29,7 @@ const run = async (body, { headers, cf = { country: "US" }, url } = {}) => {
 test("a valid payload writes the expected rows", async () => {
   const rows = await run(base());
   assert.deepEqual(rows, [
-    { indexes: ["example.com"], blobs: ["pv", "/blog/post-1", "m", "example.org", "US", "Chrome 130", "macOS"], doubles: [1, 7, 1, 0, 1200, 40, 1] },
+    { indexes: ["example.com"], blobs: ["pv", "/blog/post-1"], doubles: [1, 7, 1, 0, -1, -1, 0, 0] },
     { indexes: ["example.com"], blobs: ["clk", "/blog/post-1", "main:nth-child(2)>a:nth-child(1)"], doubles: [2, 0, 1] },
     { indexes: ["example.com"], blobs: ["err", "/blog/post-1", "TypeError", "/app.js", ""], doubles: [10, 4, 1] },
     { indexes: ["example.com"], blobs: ["out", "/blog/post-1", "out", "github.com"], doubles: [1] },
@@ -38,7 +39,7 @@ test("a valid payload writes the expected rows", async () => {
 
 test("data map names every populated collector slot, including maximum corrections", async () => {
   const doc = readFileSync(new URL("../docs/data-flow.md", import.meta.url), "utf8");
-  const rows = [...await run(base()), ...await run({ ...base(), f: 0, prev: [0, -1, -1] })];
+  const rows = [...await run(base()), ...await run({ ...base(), f: 0, prev: 0 })];
   const actual = new Set(["all:timestamp"]);
   for (const row of rows) {
     for (const [name, values] of Object.entries(row)) {
@@ -50,22 +51,6 @@ test("data map names every populated collector slot, including maximum correctio
   const documented = new Set([...doc.matchAll(/^\| (all|pv|clk|err|out) \| (index\d+|blob\d+|double\d+|timestamp) \|/gm)]
     .map(([, kind, slot]) => `${kind}:${slot}`));
   assert.deepEqual(documented, actual);
-});
-
-test("referrer class, visit flag and quick exit; double3 is qb for each f", async () => {
-  const pv = async (r, qb, f = 1) => (await run({ ...base(), r, qb, f }))[0];
-  let row = await pv("www.example.com", 0);
-  assert.deepEqual([row.blobs[3], row.doubles[2], row.doubles[6]], ["internal", 0, 0]);
-  row = await pv("", 1);
-  assert.deepEqual([row.blobs[3], row.doubles[2], row.doubles[6]], ["direct", 1, 1]);
-  row = await pv("", 1, 0);
-  assert.deepEqual([row.doubles[0], row.doubles[2], row.doubles[6]], [0, 1, 0]);
-});
-
-test("A2: a referrer becomes its registrable domain, and a referrer that fails the host rule becomes other", async () => {
-  const ref = async (r) => (await run({ ...base(), r }))[0].blobs[3];
-  for (const [r, want] of [["news.ycombinator.com", "ycombinator.com"], ["www.google.co.uk", "google.co.uk"], ["a.b.example.com.au", "example.com.au"], ["github.io", "github.io"]]) assert.equal(await ref(r), want, r);
-  for (const r of ["other", "192.168.1.5", "[::1]", "a@b.com", "a.com:8080", "A.COM", "localhost", "a.c0m", "a".repeat(77) + ".com", "x.y.z.museumlongerthan24letters"]) assert.equal(await ref(r), "other", r);
 });
 
 test("A2: host rule and registrable domain", () => {
@@ -148,8 +133,7 @@ test("probe: only /edgeglint-probe/<token> stays outside the route list as its p
 test("domainOf: a domain with an ID-like part becomes other, and its out item is dropped", async () => {
   const U = "550e8400-e29b-41d4-a716-446655440000.com";
   assert.deepEqual([U, "ibm.de", "bbc.co.uk", "news.ycombinator.com", "a1b2c3d4e5f6a7b8.io", "abcdefghijklmnopqrstu.com"].map(domainOf), ["", "ibm.de", "bbc.co.uk", "ycombinator.com", "", ""]);
-  const rows = await run({ ...base(), r: U, out: [[U, "out", 1], ["ibm.de", "out", 1], ["bbc.co.uk", "out", 1], ["news.ycombinator.com", "out", 1]] });
-  assert.equal(rows[0].blobs[3], "other");
+  const rows = await run({ ...base(), out: [[U, "out", 1], ["ibm.de", "out", 1], ["bbc.co.uk", "out", 1], ["news.ycombinator.com", "out", 1]] });
   assert.deepEqual(rows.filter((r) => r.blobs[0] == "out").map((r) => r.blobs[3]), ["ibm.de", "bbc.co.uk", "ycombinator.com"]);
 });
 
@@ -161,25 +145,29 @@ test("SITES: a site that is not in the list writes nothing", async () => {
   assert.equal(await n(undefined, "https://evil.example/api/t"), 5);
 });
 
-test("browser and OS major versions, and the User-Agent never appears in a write", async () => {
-  const cases = [
-    [UA, "Chrome 130", "macOS"],
-    ["Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1 MARKERUA7731", "Safari 18", "iOS 18"],
-    ["Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:131.0) Gecko/20100101 Firefox/131.0 MARKERUA7731", "Firefox 131", "Windows"],
-    ["Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36 Edg/130.0 MARKERUA7731", "Edge 130", "Android 15"],
-    ["Mozilla/5.0 (X11; Linux x86_64) MARKERUA7731", "other", "Linux"],
-    ["MARKERUA7731", "other", "other"],
-  ];
-  for (const [ua, browser, os] of cases) {
-    const rows = await run(base(), { headers: { "user-agent": ua } });
-    assert.deepEqual(rows[0].blobs.slice(5), [browser, os], ua);
-    assert.ok(!JSON.stringify(rows).includes("MARKERUA"), ua);
+test("the country, the referrer and the User-Agent never appear in a write", async () => {
+  for (const body of [base(), old()]) {
+    const rows = await run(body, { cf: { country: "IL" } });
+    assert.equal(rows.length, 5);
+    assert.doesNotMatch(JSON.stringify(rows), /MARKERUA|Chrome|macOS|"IL"|example\.org|"m"/);
   }
+});
+
+test("v 1: a tab that was open before the release writes the same rows as v 2", async () => {
+  assert.deepEqual(await run(old()), await run(base()));
+  const late = { ...old(), f: 0 };
+  assert.deepEqual(await run({ ...late, prev: [5, 1000, 20] }), await run({ ...base(), f: 0, prev: 5 }));
+  assert.deepEqual(await run({ ...late, prev: [7, 1000, 20] }), await run({ ...base(), f: 0, prev: 7 }));
+  for (const patch of [{ r: "a".repeat(256) }, { d: "xl" }, { lcp: 1250 }, { lcp: -2 }, { lcp: 60001 }, { cls: 45 }, { cls: 100001 }, { cls: undefined }, { x: 1 }]) assert.deepEqual(await run({ ...old(), ...patch }), [], JSON.stringify(patch));
+  for (const prev of [null, 5, [], [5, 1000], [5, 1000, 20, 0], [-1, 1000, 20], [11, 1000, 20], ["5", 1000, 20], [5, 1101, 20], [5, 1000, 21], [5, -2, 20], [8, 1000, 20], [5, 1300, 20], [5, 1000, 50]]) assert.deepEqual(await run({ ...late, prev }), [], JSON.stringify(prev));
 });
 
 const long = (n) => "/" + "a".repeat(n - 1);
 const reject = [
-  ["v is not 1", { v: 2 }],
+  ["v is 3", { v: 3 }],
+  ["v is a string", { v: "2" }],
+  ["v 1 with no old fields", { v: 1 }],
+  ["v 2 with an old field", { lcp: 1200 }],
   ["p has no leading slash", { p: "blog" }],
   ["p has a query string", { p: "/a?q=1" }],
   ["p has a fragment", { p: "/a#x" }],
@@ -187,22 +175,15 @@ const reject = [
   ["p is not normalized: an ID segment", { p: "/user/12345" }],
   ["p is not normalized: uppercase", { p: "/Blog" }],
   ["p is not normalized: a trailing slash", { p: "/blog/" }],
-  ["r is longer than 255", { r: "a".repeat(252) + ".com" }],
   ["f is not 0 or 1", { f: 2 }],
   ["qb is not 0 or 1", { qb: 2 }],
   ["qb is missing", { qb: undefined }],
-  ["d is not s, m or l", { d: "xl" }],
   ["sc is above 10", { sc: 11 }],
   ["sc is not an integer", { sc: 1.5 }],
   ["sc is a string", { sc: "1" }],
   ["dw is negative", { dw: -1 }],
   ["dw is above 86400", { dw: 86401 }],
   ["dw is not a multiple of 5", { dw: 3 }],
-  ["lcp is not a multiple of 100", { lcp: 1250 }],
-  ["cls is not a multiple of 10", { cls: 45 }],
-  ["lcp is below -1", { lcp: -2 }],
-  ["lcp is above 60000", { lcp: 60001 }],
-  ["cls is above 100000", { cls: 100001 }],
   ["clk is not an array", { clk: {} }],
   ["clk has more than 100 items", { clk: Array.from({ length: 101 }, (_, i) => [`div:nth-child(${i + 1})`, 1, 0, 0]) }],
   ["clk path has an id", { clk: [["div#main", 1, 0, 0]] }],
@@ -235,7 +216,7 @@ const reject = [
   ["out count is 0", { out: [["a.com", "out", 0]] }],
   ["out count is above 10000", { out: [["a.com", "out", 10001]] }],
   ["an extra key", { x: 1 }],
-  ["a missing key", { cls: undefined }],
+  ["a missing key", { sc: undefined }],
 ];
 for (const [name, patch] of reject) {
   test(`schema rejects: ${name}`, async () => assert.equal((await run({ ...base(), ...patch })).length, 0));
@@ -264,13 +245,11 @@ test("B: the geo gate is fail-closed", async () => {
   await collect(post(base()), e);
   assert.equal(e.rows.length, 0, "a request with no cf");
   for (const c of ["US", "IL", "JP"]) assert.equal(await n({ country: c }), 5, c);
-  assert.equal((await run(base(), { cf: { country: "IL" } }))[0].blobs[4], "IL");
 });
 
-test("C2: a row with f=0 writes double1 = 0, no visit and no quick exit, and the dwell delta", async () => {
-  const [row] = await run({ ...base(), f: 0, qb: 0, r: "", dw: 5, clk: [], err: [], out: [] });
-  assert.deepEqual(row.doubles, [0, 7, 0, 5, 1200, 40, 0]);
-  assert.equal((await run({ ...base(), r: "" }))[0].doubles[6], 1);
+test("C2: a row with f=0 writes double1 = 0, no quick exit, and the dwell delta", async () => {
+  const [row] = await run({ ...base(), f: 0, qb: 0, dw: 5, clk: [], err: [], out: [] });
+  assert.deepEqual(row.doubles, [0, 7, 0, 5, -1, -1, 0, 0]);
 });
 
 test("A5: the Host header must pass the host rule; a port is rejected and www. goes", async () => {
@@ -279,12 +258,6 @@ test("A5: the Host header must pass the host rule; a port is rejected and www. g
   assert.equal((await run(base(), { headers: { host: "evil.example:8443" } })).length, 0);
   const rows = await run(base(), { url: "https://www.shop.example.com/api/t" });
   assert.equal(rows[0].indexes[0], "shop.example.com");
-});
-
-test("A5: a version of more than 3 digits writes other", async () => {
-  const v = "1".repeat(30);
-  const rows = await run(base(), { headers: { "user-agent": `Mozilla/5.0 (Linux; Android ${v}) Chrome/${v}.0` } });
-  assert.deepEqual(rows[0].blobs.slice(5), ["other", "other"]);
 });
 
 test("A2: an out host that fails the host rule is dropped, and a good one becomes its registrable domain", async () => {
@@ -399,9 +372,8 @@ test("worker.js exports a fetch handler", async () => {
   assert.equal((await worker.fetch(new Request("https://example.com/nope"), {}, {})).status, 404);
 });
 
-test("buckets: dw 86400, lcp 60000, cls 100000 and -1 pass", async () => {
-  assert.equal((await run({ ...base(), dw: 86400, lcp: 6e4, cls: 1e5 })).length, 5);
-  assert.equal((await run({ ...base(), lcp: -1, cls: -1 })).length, 5);
+test("buckets: dw 86400 passes", async () => {
+  assert.equal((await run({ ...base(), dw: 86400 })).length, 5);
 });
 
 test("a beacon as text/plain;charset=UTF-8 (the sendBeacon string type) or application/json is written", async () => {
@@ -431,13 +403,11 @@ test("readBody stops after max bytes of an endless stream", async () => {
 });
 
 
-test("previous maxima use the same ranges and steps, and cannot exceed the current maxima", async () => {
-  const b = { ...base(), f: 0, prev: [5, 1000, 20] };
-  assert.equal((await run(b)).filter((r) => r.blobs[0] == "pv").length, 2);
-  for (const prev of [null, [], [5, 1000], [5, 1000, 20, 0], [-1, 1000, 20], [11, 1000, 20],
-    ["5", 1000, 20], [5, 1101, 20], [5, 1000, 21], [5, -2, 20], [8, 1000, 20], [5, 1300, 20], [5, 1000, 50]]) {
-    assert.deepEqual(await run({ ...b, prev }), [], JSON.stringify(prev));
-  }
+test("the previous scroll depth uses the same range and cannot exceed the current one", async () => {
+  const b = { ...base(), f: 0, prev: 5 };
+  assert.deepEqual((await run(b)).filter((r) => r.blobs[0] == "pv").map((r) => r.doubles), [[0, 7, 1, 0, -1, -1, 0, 1], [0, 5, 0, 0, -1, -1, 0, -1]]);
+  assert.equal((await run({ ...b, prev: 7 })).filter((r) => r.blobs[0] == "pv").length, 1);
+  for (const prev of [null, [5], [5, 1000, 20], -1, 8, 11, 1.5, "5"]) assert.deepEqual(await run({ ...b, prev }), [], JSON.stringify(prev));
   assert.deepEqual(await run({ ...b, f: 1 }), []);
   assert.deepEqual(await run({ ...b, extra: 1 }), []);
 });
